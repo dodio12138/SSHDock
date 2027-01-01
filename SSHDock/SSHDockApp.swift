@@ -11,6 +11,7 @@ import SwiftData
 @main
 enum Main {
     static func main() {
+        FailureReport.runIfRequested()   // 被 connect.sh 叫来说明为什么没连上，说完就结束
         AskPass.runIfRequested()   // 被 ssh 叫来取密码时，到这里就结束
         SSHDockApp.main()
     }
@@ -101,7 +102,12 @@ struct SSHDockApp: App {
         store = Result { AppModel(
             container: try ConnectionStore.open(),
             backups: AppEnvironment.usesMemoryOnly ? nil : BackupFolder(url: AppEnvironment.backupDirectory)) }
-        appDelegate.model = try? store.get()
+        guard let model = try? store.get() else { return }
+        appDelegate.model = model
+        if !AppEnvironment.usesMemoryOnly {
+            model.watch = FailureReport.watch
+            FailureReport.listen { [weak model] in model?.connectionFailed($0, $1) }
+        }
     }
 
     var body: some Scene {
@@ -123,11 +129,27 @@ struct SSHDockApp: App {
             case .failure(let error): StoreErrorView(error: error)
             }
         } label: {
-            Image(nsImage: Self.menuBarImage).accessibilityLabel("SSHDock")
+            MenuBarIcon(image: Self.menuBarImage, model: try? store.get())
         }
         .menuBarExtraStyle(.window)
 
         Settings { SettingsView() }
+    }
+}
+
+/// 菜单栏图标一直都在，由它提供「打开主窗口」，主窗口关着、快速搜索里也能用。
+private struct MenuBarIcon: View {
+    let image: NSImage
+    let model: AppModel?
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(nsImage: image).accessibilityLabel("SSHDock").onAppear {
+            model?.openMainWindow = {
+                openWindow(id: SSHDockApp.mainWindowID)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
     }
 }
 
@@ -161,6 +183,11 @@ struct ConnectionCommands: Commands {
                     Button("删除") { if let item { model.delete(item) } }.keyboardShortcut(.delete, modifiers: [.command, .shift])
                 }
                 .disabled(item == nil)
+                Group {
+                    Button("上移") { if let item { model.movePinned(item, by: -1) } }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    Button("下移") { if let item { model.movePinned(item, by: 1) } }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                }
+                .disabled((item?.slot ?? 0) == 0)
                 Divider()
                 ForEach(model.connections.filter { $0.slot > 0 }, id: \.id) { item in
                     Button(item.displayName) { AppDelegate.commitComposition(); Task { await model.launch(item) } }

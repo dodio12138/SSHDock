@@ -27,7 +27,7 @@ struct ConnectionPanel: View {
                     draft: Binding(get: { model.draft(for: item) }, set: { model.setDraft($0, for: item) }),
                     hasSecret: model.passwords.contains(item.id),
                     readSecret: { try model.passwords.password(for: item.id) },
-                    slots: slotOwners(except: item.id), savedSlot: item.slot, isNew: false, submit: { model.save(item) }
+                    slots: slotOwners(except: item.id), savedSlot: item.slot, focusField: $model.focusField, isNew: false, submit: { model.save(item) }
                 ) { showProblem in
                     if model.drafts[item.id] == nil {
                         Button("删除连接") { model.delete(item) }
@@ -75,6 +75,7 @@ private struct DraftForm<Footer: View>: View {
     let slots: [Int: String]
     /// 现在占着的数字；换到别人的数字时，这个给对方
     var savedSlot = 0
+    var focusField: Binding<AppModel.Field?> = .constant(nil)
     let isNew: Bool
     var importAction: (() -> Void)?
     let submit: () -> Void
@@ -86,7 +87,7 @@ private struct DraftForm<Footer: View>: View {
     @State private var revealed = false
     @State private var saved: String?
 
-    private enum Focus { case name, address }
+    private enum Focus { case address, secret }
     @FocusState private var focus: Focus?
 
     var body: some View {
@@ -111,7 +112,12 @@ private struct DraftForm<Footer: View>: View {
             PanelFooter { footer(showProblem) }
         }
         .onSubmit { if !showProblem() { submit() } }
-        .onAppear { if isNew { focus = .address } }
+        .task { if isNew { await hold(.address) } }
+        .task(id: focusField.wrappedValue) {
+            guard let field = focusField.wrappedValue else { return }
+            await hold(field == .address ? .address : .secret)
+            if !Task.isCancelled { focusField.wrappedValue = nil }
+        }
         .onChange(of: draft.address) { old, new in
             problem = nil
             // 一次多出好几个字是粘贴；手打的等离开这一格再整理
@@ -125,6 +131,20 @@ private struct DraftForm<Footer: View>: View {
             guard old == .address, !draft.address.isEmpty else { return }
             draft.expandCommand()
             _ = showProblem()
+        }
+    }
+
+    /// 窗口刚打开或刚切到前面时，系统会把光标放回搜索框。头半秒看着，被拿走了才要回来；
+    /// 没被拿走就别碰：重新聚焦会选中已经打的字，接着打就把它盖掉了。
+    private func hold(_ field: Focus) async {
+        focus = field
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+            if SearchField.hasFocus {
+                focus = nil
+                focus = field
+            }
         }
     }
 
@@ -176,6 +196,7 @@ private struct DraftForm<Footer: View>: View {
                   prompt: hasSecret ? "已保存，输入新的可替换" : prompt, secure: !revealed) {
             IconButton(revealed ? "隐藏\(label)" : "显示\(label)", systemImage: revealed ? "eye.slash" : "eye", action: toggleSecret)
         }
+        .focused($focus, equals: .secret)
     }
 
     private func toggleSecret() {

@@ -30,6 +30,11 @@ final class AppModel {
     private(set) var launching: Set<UUID> = []
     /// 每条连接没保存的修改。换一条再回来还在。
     private(set) var drafts: [UUID: ConnectionDraft] = [:]
+    /// 上次没连上的，和原因。再连一次或改过之后就清掉。
+    private(set) var failures: [UUID: ConnectionFailure] = [:]
+    enum Field { case address, secret }
+    /// 打开面板后，光标要放进的那一格
+    var focusField: Field?
     /// 新建填了一半也留着
     var newDraft = ConnectionDraft()
     var panel = Panel.closed { didSet { if panel == .closed, oldValue != .closed { focusSearch() } } }
@@ -47,6 +52,10 @@ final class AppModel {
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored let passwords: any PasswordStoring
     @ObservationIgnored var configURL = SSHConfig.defaultURL
+    /// 交给终端之前再包一层，用来知道连没连上
+    @ObservationIgnored var watch: (String, UUID) -> String = { command, _ in command }
+    /// 界面出现后填上；从菜单栏面板也能打开主窗口
+    @ObservationIgnored var openMainWindow: () -> Void = {}
     @ObservationIgnored var open: (String, PreferredTerminal) async throws -> Void = { command, terminal in
         try await TerminalLauncher.launch(
             command: command, preferred: terminal, customAppName: AppSettings.shared.customTerminalApp,
@@ -131,6 +140,7 @@ final class AppModel {
     func select(_ item: ConnectionItem) {
         selectedID = item.id
         leaveSideTask()
+        if failures[item.id] != nil, pendingSecrets.isEmpty { explainFailure(item) }
     }
 
     private func leaveSideTask() {
@@ -170,6 +180,7 @@ final class AppModel {
 
         launching.insert(item.id)
         defer { launching.remove(item.id) }
+        failures[item.id] = nil
         let terminal = terminal ?? AppSettings.shared.preferredTerminal
         do {
             let hasPassword = passwords.contains(item.id)
@@ -178,7 +189,7 @@ final class AppModel {
                 : nil
             let command = try SSHCommandGenerator.generateLaunchCommand(
                 for: item, hasPassword: hasPassword, promptHost: host)
-            try await open(command, terminal)
+            try await open(watch(command, item.id), terminal)
             if notice?.kind == .error { dismissNotice() }
             item.lastUsedAt = Date()
             do { try saveContext() } catch {
@@ -200,6 +211,40 @@ final class AppModel {
             show(Notice(kind: .error, text: "没能连接「\(item.displayName)」：\(error.localizedDescription)", actions: actions))
             return false
         }
+    }
+
+    /// ssh 在终端里没连上。
+    func connectionFailed(_ id: UUID, _ failure: ConnectionFailure) {
+        guard let item = connections.first(where: { $0.id == id }) else { return }
+        failures[id] = failure
+        // 刚删了东西、还能撤销时，不抢那条提示；列表里的标记还在
+        if pendingSecrets.isEmpty { explainFailure(item) }
+    }
+
+    private func explainFailure(_ item: ConnectionItem) {
+        guard let failure = failures[item.id] else { return }
+        let actions = failure.steps.map { step -> Notice.Action in
+            switch step {
+            case .editLogin: .init(title: "改登录方式") { [weak self] in self?.fix(item, .secret) }
+            case .editAddress: .init(title: "改地址") { [weak self] in self?.fix(item, .address) }
+            case .retry: .init(title: "再试一次") { [weak self] in Task { await self?.launch(item) } }
+            case .copy(let title, let command): .init(title: title) { [weak self] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+                self?.show(Notice(text: "已复制，在终端里粘贴运行"))
+            }
+            }
+        }
+        show(Notice(kind: .error, text: "没能连接「\(item.displayName)」：\(failure.reason)", actions: actions))
+    }
+
+    private func fix(_ item: ConnectionItem, _ field: Field) {
+        dismissNotice()
+        openMainWindow()
+        if !visible.contains(item) { clearFilters() }
+        selectedID = item.id
+        panel = .edit
+        focusField = field
     }
 
     func command(for item: ConnectionItem) -> String {
@@ -245,6 +290,7 @@ final class AppModel {
             return false
         }
         drafts[item.id] = nil
+        failures[item.id] = nil
         reload()
         return true
     }
@@ -323,6 +369,41 @@ final class AppModel {
         selectedID = item.id
         reload()
         show(Notice(text: new > 0 ? "已固定，按 ⌘\(new) 连接" : "已取消固定"))
+    }
+
+    /// 把固定的一条挪到第几个。数字跟着位置走，用的还是原来那几个。
+    /// list 是眼前看到的固定连接；筛选时，没显示的那些次序不变。
+    func movePinned(_ item: ConnectionItem, to index: Int, in list: [ConnectionItem]) {
+        let pinned = connections.filter { $0.slot > 0 }
+        let rest = list.filter { $0 !== item }
+        guard item.slot > 0, !rest.isEmpty, list.firstIndex(of: item) != index else { return }
+        var order = pinned.filter { $0 !== item }
+        let at = index < rest.count ? order.firstIndex(of: rest[max(index, 0)]) : order.firstIndex(of: rest[rest.count - 1]).map { $0 + 1 }
+        order.insert(item, at: at ?? order.count)
+
+        let old = pinned.map { ($0, $0.slot) }
+        for (one, slot) in zip(order, pinned.map(\.slot)) { one.slot = slot }
+        do { try saveContext() } catch {
+            context.rollback()
+            old.forEach { $0.slot = $1 }
+            show(Notice(kind: .error, text: "没有保存：\(error.localizedDescription)"))
+            return
+        }
+        for (one, slot) in old {
+            if var draft = drafts[one.id], draft.slot == slot {
+                draft.slot = one.slot
+                setDraft(draft, for: one)
+            }
+        }
+        selectedID = item.id
+        reload()
+    }
+
+    /// 键盘和菜单用：上移或下移一位
+    func movePinned(_ item: ConnectionItem, by step: Int) {
+        let list = visible.filter { $0.slot > 0 }
+        guard let i = list.firstIndex(of: item), list.indices.contains(i + step) else { return }
+        movePinned(item, to: i + step, in: list)
     }
 
     private func writeSecret(_ draft: ConnectionDraft, old: ConnectionDraft, id: UUID) throws {

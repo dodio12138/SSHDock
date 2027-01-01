@@ -9,7 +9,6 @@ struct MenuBarPanel: View {
     /// 由全局快捷键弹出时，是装着它的窗口
     var quick: QuickPanel?
     @Environment(\.palette) private var palette
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @State private var query = ""
     @State private var selectedID: UUID?
@@ -43,7 +42,7 @@ struct MenuBarPanel: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(items, id: \.id) { item in
-                                MenuBarRow(item: item, isSelected: item.id == current?.id, showsAddress: quick != nil) { connect(item) }.id(item.id)
+                                MenuBarRow(item: item, isSelected: item.id == current?.id, failure: model.failures[item.id], showsAddress: quick != nil) { connect(item) }.id(item.id)
                             }
                         }
                         .padding(8)
@@ -112,8 +111,7 @@ struct MenuBarPanel: View {
 
     private func openMainWindow() {
         close()
-        openWindow(id: SSHDockApp.mainWindowID)
-        NSApp.activate(ignoringOtherApps: true)
+        model.openMainWindow()
     }
 
     /// MenuBarExtra 没有公开的关闭方法。像用户那样再点一次图标，它的开合状态才不会错位。
@@ -133,6 +131,7 @@ struct MenuBarPanel: View {
 private struct MenuBarRow: View {
     let item: ConnectionItem
     let isSelected: Bool
+    var failure: ConnectionFailure?
     var showsAddress = false
     let action: () -> Void
     @Environment(\.palette) private var palette
@@ -141,8 +140,11 @@ private struct MenuBarRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Text(item.displayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(item.displayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    if let failure { FailureMark(failure: failure) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if showsAddress {
                     Text(item.address).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Color(rgb: palette.secondary))

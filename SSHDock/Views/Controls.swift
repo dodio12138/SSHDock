@@ -116,7 +116,8 @@ struct SearchField: NSViewRepresentable {
                 self, selector: #selector(selectionChanged), name: NSTextView.didChangeSelectionNotification, object: nil)
             // 打开窗口就能打字
             DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window else { return }
+                // 已经有别的格子在输入，就不抢
+                guard let self, let window = self.window, !(window.firstResponder is NSTextView) else { return }
                 window.makeFirstResponder(self)
             }
             // 菜单栏面板会反复打开同一个窗口，每次都要回到搜索框
@@ -153,6 +154,9 @@ struct SearchField: NSViewRepresentable {
             return true
         }
     }
+
+    /// 当前窗口里，光标是不是在搜索框
+    static var hasFocus: Bool { (NSApp.keyWindow?.firstResponder as? NSTextView)?.delegate as AnyObject? is Field }
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator(self)
@@ -288,6 +292,16 @@ struct NoticeView: View {
         ForEach(notice.actions) { action in
             Button(action.title, action: action.run).buttonStyle(ActionButtonStyle())
         }
+    }
+}
+
+/// 列表里标出上次没连上的。
+struct FailureMark: View {
+    let failure: ConnectionFailure
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(Color(rgb: palette.danger))
+            .help("上次没连上：\(failure.reason)").accessibilityLabel("上次没连上")
     }
 }
 

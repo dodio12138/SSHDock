@@ -139,6 +139,10 @@ struct MainWindowTests {
         try await capture("empty", dark: false, items: []) { _ in }
         try await capture("nomatch") { $0.query = "jetson" }
         try await capture("nomatch-tag") { $0.tag = "prod"; $0.query = "node" }
+        try await capture("unreachable") { $0.connectionFailed($0.connections[1].id, .unreachable) }
+        try await capture("identity", dark: false, size: NSSize(width: 760, height: 440)) {
+            $0.connectionFailed($0.connections[0].id, .identityChanged(host: "10.0.0.12", file: nil))
+        }
         try await capture("swap", dark: false) { model in
             model.panel = .edit
             var draft = model.draft(for: model.connections[0])

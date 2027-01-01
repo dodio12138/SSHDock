@@ -9,6 +9,8 @@ import SwiftUI
 import SwiftData
 @testable import SSHDock
 
+/// 放在 MainWindowTests 里面，和它依次跑：两个窗口同时打字会抢同一个系统输入框。
+extension MainWindowTests {
 @MainActor
 @Suite(.serialized)
 struct FlowTests {
@@ -98,4 +100,24 @@ struct FlowTests {
         model.startNew(from: "实验室 机器人")
         #expect(model.newDraft.name == "实验室 机器人" && model.newDraft.address.isEmpty)
     }
+
+    /// 一打开窗口就按 ⌘N，光标也要留在地址，不能被搜索框抢走。
+    @Test(arguments: [0, 30, 120, 500]) func newKeepsFocusInAddress(delay: Int) async throws {
+        let model = try makeModel([])
+        let window = NSWindow(contentRect: NSRect(x: -5000, y: 100, width: 940, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: ContentView(model: model).themed())
+        window.orderBack(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(delay))
+        model.panel = .new
+        try await Task.sleep(for: .milliseconds(700))
+        let search = try #require(find(SearchField.Field.self, in: window.contentView))
+        #expect(search.currentEditor() == nil, "先：搜索框占着")
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.insertText("o", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(search.currentEditor() == nil && model.newDraft.address == "o", "后：\(model.newDraft.address)")
+    }
+}
 }

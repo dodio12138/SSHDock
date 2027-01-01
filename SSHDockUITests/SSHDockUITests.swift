@@ -90,6 +90,39 @@ final class SSHDockUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["固定"].waitForNonExistence(timeout: 3))
     }
 
+    /// 拖动固定的连接换次序，键盘也能换。
+    @MainActor
+    func testReorderPinned() throws {
+        let app = launchIsolated()
+        for host in ["one.test", "two.test", "three.test"] {
+            add(host, to: app)
+            app.typeKey("p", modifierFlags: [.command, .shift])
+        }
+        func rows() -> [String] {
+            app.buttons.matching(NSPredicate(format: "label MATCHES %@", "[a-z]+\\.test，[a-z]+\\.test")).allElementsBoundByIndex
+                .sorted { $0.frame.minY < $1.frame.minY }.map { String($0.label.prefix { $0 != "." }) }
+        }
+        XCTAssertEqual(rows(), ["one", "two", "three"])
+        let from = app.buttons["three.test，three.test"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -80)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertEqual(rows(), ["three", "one", "two"])
+        app.typeKey(.downArrow, modifierFlags: [.command, .option])
+        XCTAssertEqual(rows(), ["one", "three", "two"])
+    }
+
+    /// 主窗口关着，从快速搜索新建也能把它打开。
+    @MainActor
+    func testNewFromMenuBarWithWindowClosed() throws {
+        let app = launchIsolated()
+        app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 3))
+        app.menuBars.statusItems.firstMatch.click()
+        let new = app.buttons["新建连接"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 3))
+        new.click()
+        XCTAssertTrue(app.textFields["地址"].firstMatch.waitForExistence(timeout: 3))
+    }
+
     /// 录一个全局快捷键，按下就弹出搜索，esc 关掉。
     @MainActor
     func testGlobalShortcut() throws {

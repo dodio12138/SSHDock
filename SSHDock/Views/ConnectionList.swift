@@ -6,6 +6,9 @@ import SwiftUI
 struct ConnectionList: View {
     @Bindable var model: AppModel
     @State private var width: CGFloat = 940
+    /// 正在拖的那一条，和它离开原位多远
+    @State private var drag: (id: UUID, y: CGFloat)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let items = model.visible
@@ -41,9 +44,42 @@ struct ConnectionList: View {
         }
         ForEach(items, id: \.id) { item in
             ConnectionRow(model: model, item: item, isSelected: item.id == current?.id,
-                          showsTags: width >= 700, showsTime: width >= 480)
+                          showsTags: width >= 700, showsTime: width >= 480,
+                          reorder: item.slot > 0 && items.count > 1 ? reorder(item, in: items) : nil)
+                .offset(y: offset(item, in: items))
+                .animation(reduceMotion || item.id == drag?.id ? nil : .easeOut(duration: 0.15), value: target(in: items))
+                .zIndex(item.id == drag?.id ? 1 : 0)
                 .id(item.id)
         }
+    }
+
+    // MARK: 拖动固定的连接
+
+    private func reorder(_ item: ConnectionItem, in items: [ConnectionItem]) -> ConnectionRow.Reorder {
+        .init(moved: { drag = (item.id, $0) }, ended: {
+            let index = target(in: items)
+            var still = Transaction()
+            still.disablesAnimations = true     // 已经在新位置上了，换次序时不再动
+            withTransaction(still) {
+                drag = nil
+                if let index { model.movePinned(item, to: index, in: items) }
+            }
+        })
+    }
+
+    /// 松手会落在第几个
+    private func target(in items: [ConnectionItem]) -> Int? {
+        guard let drag, let from = items.firstIndex(where: { $0.id == drag.id }) else { return nil }
+        return min(max(from + Int((drag.y / Metrics.row).rounded()), 0), items.count - 1)
+    }
+
+    private func offset(_ item: ConnectionItem, in items: [ConnectionItem]) -> CGFloat {
+        guard let drag, let to = target(in: items), let from = items.firstIndex(where: { $0.id == drag.id }),
+              let i = items.firstIndex(of: item) else { return 0 }
+        if i == from { return min(max(drag.y, -CGFloat(from) * Metrics.row), CGFloat(items.count - 1 - from) * Metrics.row) }
+        if i > from, i <= to { return -Metrics.row }
+        if i < from, i >= to { return Metrics.row }
+        return 0
     }
 }
 
@@ -53,6 +89,8 @@ struct ConnectionRow: View {
     let isSelected: Bool
     let showsTags: Bool
     let showsTime: Bool
+    struct Reorder { let moved: (CGFloat) -> Void; let ended: () -> Void }
+    var reorder: Reorder?
 
     @Environment(\.palette) private var palette
     @State private var hovering = false
@@ -66,6 +104,7 @@ struct ConnectionRow: View {
                         Circle().fill(Color(rgb: palette.accent)).frame(width: 6, height: 6)
                             .help("有没保存的修改").accessibilityLabel("有没保存的修改")
                     }
+                    if let failure = model.failures[item.id] { FailureMark(failure: failure) }
                 }
                 .frame(width: showsTags ? 232 : showsTime ? 168 : 128, alignment: .leading)
 
@@ -95,6 +134,11 @@ struct ConnectionRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                .onChanged { reorder?.moved($0.translation.height) }
+                .onEnded { _ in reorder?.ended() },
+            including: reorder == nil ? .subviews : .all)
         .accessibilityLabel("\(item.displayName)，\(item.address)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay(alignment: .trailing) {
