@@ -138,6 +138,13 @@ struct MainWindowTests {
         try await capture("import", dark: false) { $0.configURL = config; $0.beginImport() }
         try await capture("empty", dark: false, items: []) { _ in }
         try await capture("nomatch") { $0.query = "jetson" }
+        try await capture("nomatch-tag") { $0.tag = "prod"; $0.query = "node" }
+        try await capture("swap", dark: false) { model in
+            model.panel = .edit
+            var draft = model.draft(for: model.connections[0])
+            draft.slot = 2
+            model.setDraft(draft, for: model.connections[0])
+        }
         try await capture("removed", dark: false) { $0.delete($0.connections[3]) }
         try await capture("failed") {
             $0.show(.init(kind: .error, text: "没能连接「实验室机器人」：macOS 没允许 SSHDock 控制终端",
@@ -166,6 +173,15 @@ struct MainWindowTests {
         try snapshot(quick, "quick")
         #expect(quick.frame.size == QuickPanel.size)
         quick.orderOut(nil)
+        for (name, items) in [("quick-few", Array(sample().prefix(2))), ("quick-empty", [])] {
+            let few = QuickPanel(model: try makeModel(items))
+            few.appearance = NSAppearance(named: .darkAqua)
+            few.setFrameOrigin(NSPoint(x: -5000, y: 100))
+            few.orderBack(nil)
+            try await Task.sleep(for: .milliseconds(400))
+            try snapshot(few, name)
+            few.orderOut(nil)
+        }
         let failing = try makeModel(sample())
         failing.show(.init(kind: .error, text: "没能连接「实验室机器人」：macOS 没允许 SSHDock 控制终端",
                            actions: [.init(title: "打开系统设置") {}, .init(title: "复制命令") {}]))

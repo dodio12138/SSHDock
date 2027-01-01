@@ -22,6 +22,7 @@ final class QuickPanel: NSPanel {
         let view = MenuBarPanel(model: model, quick: self).themed()
             .clipShape(.rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.15)))
+            .frame(maxHeight: .infinity, alignment: .top)       // 内容矮的时候，下面是透明的
         contentView = NSHostingView(rootView: view)
     }
 
@@ -40,5 +41,6 @@ final class QuickPanel: NSPanel {
             setFrameOrigin(NSPoint(x: area.midX - frame.width / 2, y: area.maxY - area.height * 0.2 - frame.height))
         }
         makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in self?.invalidateShadow() }     // 高度可能变了
     }
 }

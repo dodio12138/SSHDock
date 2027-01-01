@@ -145,12 +145,17 @@ struct ConnectionCommands: Commands {
             Button("从备份导入…") { show { $0.importBackup() } }
             Button("导出备份…") { model?.exportBackup() }.disabled(model?.connections.isEmpty != false)
         }
+        CommandGroup(after: .pasteboard) {
+            Button("搜索") { show { $0.focusSearch() } }.keyboardShortcut("f")
+        }
         CommandMenu("连接") {
             if let model {
                 let item = model.selection
                 Group {
                     Button("连接") { AppDelegate.commitComposition(); if let item { Task { await model.launch(item) } } }.keyboardShortcut(.return)
                     Button("编辑") { show { $0.toggleEditor() } }.keyboardShortcut("e")
+                    Button(item.map { $0.slot > 0 } == true ? "取消固定" : "固定") { if let item { model.togglePin(item) } }
+                        .keyboardShortcut("p", modifiers: [.command, .shift])
                     Button("创建副本") { if let item { show { $0.duplicate(item) } } }.keyboardShortcut("d")
                     Button("复制命令") { if let item { model.copyCommand(item) } }.keyboardShortcut("c", modifiers: [.command, .shift])
                     Button("删除") { if let item { model.delete(item) } }.keyboardShortcut(.delete, modifiers: [.command, .shift])

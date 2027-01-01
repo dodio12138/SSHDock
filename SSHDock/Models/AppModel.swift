@@ -32,7 +32,9 @@ final class AppModel {
     private(set) var drafts: [UUID: ConnectionDraft] = [:]
     /// 新建填了一半也留着
     var newDraft = ConnectionDraft()
-    var panel = Panel.closed
+    var panel = Panel.closed { didSet { if panel == .closed, oldValue != .closed { focusSearch() } } }
+    /// 每加一次，主窗口的搜索框就接管键盘
+    private(set) var searchRequests = 0
     var selectedID: UUID?
     var query = "" { didSet { if query != oldValue { selectedID = nil } } }
     var tag: String? { didSet { if tag != oldValue { selectedID = nil } } }
@@ -136,6 +138,21 @@ final class AppModel {
     }
 
     func toggleEditor() { panel = panel == .edit ? .closed : .edit }
+
+    func focusSearch() { searchRequests += 1 }
+
+    /// 搜不到的，就用打的字新建：像地址就当地址，不像就当名称。
+    func startNew(from text: String = "") {
+        if !text.isEmpty {
+            var draft = ConnectionDraft()
+            draft.address = text
+            if draft.problem == nil { newDraft.address = text } else { newDraft.name = text }
+        }
+        panel = .new
+    }
+
+    /// 选着标签没搜到，但别处有
+    var matchesOutsideTag: Int { tag == nil || query.isEmpty ? 0 : matches(query).count }
 
     func clearFilters() {
         query = ""
@@ -277,6 +294,35 @@ final class AppModel {
         if !visible.contains(copy) { clearFilters() }
         selectedID = copy.id
         panel = .edit
+    }
+
+    /// 没被占用的最小数字
+    var freeSlot: Int? {
+        let used = Set(connections.map(\.slot))
+        return (1...9).first { !used.contains($0) }
+    }
+
+    /// 固定到第一个空着的数字，或者取消固定。
+    func togglePin(_ item: ConnectionItem) {
+        let old = item.slot
+        guard let new = old > 0 ? 0 : freeSlot else {
+            show(Notice(text: "⌘1–⌘9 都有了。在编辑里选一个数字，可以换掉原来的"))
+            return
+        }
+        item.slot = new
+        do { try saveContext() } catch {
+            context.rollback()
+            item.slot = old
+            show(Notice(kind: .error, text: "没有保存：\(error.localizedDescription)"))
+            return
+        }
+        if var draft = drafts[item.id] {        // 别让没保存的修改把它改回去
+            draft.slot = new
+            setDraft(draft, for: item)
+        }
+        selectedID = item.id
+        reload()
+        show(Notice(text: new > 0 ? "已固定，按 ⌘\(new) 连接" : "已取消固定"))
     }
 
     private func writeSecret(_ draft: ConnectionDraft, old: ConnectionDraft, id: UUID) throws {

@@ -67,7 +67,7 @@ struct ConnectionRow: View {
                             .help("有没保存的修改").accessibilityLabel("有没保存的修改")
                     }
                 }
-                .frame(width: showsTags ? 232 : showsTime ? 168 : 140, alignment: .leading)
+                .frame(width: showsTags ? 232 : showsTime ? 168 : 128, alignment: .leading)
 
                 Text(item.address).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                     .help(item.address)
@@ -116,6 +116,7 @@ struct ConnectionRow: View {
         .contextMenu {
             Button("连接", action: connect)
             Button("编辑") { model.select(item); model.panel = .edit }
+            Button(item.slot > 0 ? "取消固定" : model.freeSlot.map { "固定到 ⌘\($0)" } ?? "固定") { model.togglePin(item) }
             Button("创建副本") { model.duplicate(item) }
             Button("复制命令") { model.copyCommand(item) }
             Divider()

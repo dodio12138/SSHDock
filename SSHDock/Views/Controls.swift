@@ -88,6 +88,8 @@ struct IconButton: View {
 /// 用 AppKit 的输入框：上下键和回车经由输入法处理，打中文选字时不会误连。
 struct SearchField: NSViewRepresentable {
     @Binding var text: String
+    /// 变了就把键盘交给搜索框，并选中已有的字，接着打就是重新搜
+    var focusRequests = 0
     var onMove: (Int) -> Void
     var onSubmit: () -> Void
     var onCancel: () -> Void
@@ -132,6 +134,7 @@ struct SearchField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: SearchField
+        var handledRequests = 0
         init(_ parent: SearchField) { self.parent = parent }
 
         func controlTextDidChange(_ notification: Notification) {
@@ -151,7 +154,11 @@ struct SearchField: NSViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator(self)
+        coordinator.handledRequests = focusRequests
+        return coordinator
+    }
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
@@ -171,6 +178,10 @@ struct SearchField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.handledRequests != focusRequests {
+            context.coordinator.handledRequests = focusRequests
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
         // 正在拼字时不能碰文字，会打断输入法
         let composing = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
         if !composing, field.stringValue != text { field.stringValue = text }

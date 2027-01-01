@@ -40,8 +40,12 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             SearchField(
                 text: $model.query,
+                focusRequests: model.searchRequests,
                 onMove: model.moveSelection,
-                onSubmit: { if let item = model.selection { Task { await model.launch(item) } } },
+                onSubmit: {
+                    if let item = model.selection { Task { await model.launch(item) } }
+                    else if model.visible.isEmpty, !model.query.isEmpty { noMatchAction() }
+                },
                 onCancel: { if !model.query.isEmpty { model.query = "" } else { model.panel = .closed } }
             )
             if !model.query.isEmpty { IconButton("清除搜索", systemImage: "xmark") { model.query = "" } }
@@ -102,19 +106,27 @@ struct ContentView: View {
 
     private var noMatch: some View {
         VStack(spacing: 16) {
-            Text(model.query.isEmpty ? "这个标签下没有连接" : "没有匹配「\(model.query)」的连接").font(.system(size: 14, weight: .medium))
+            Text(noMatchText).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)
             HStack(spacing: 8) {
-                Button("清除筛选") { model.clearFilters() }.buttonStyle(ActionButtonStyle())
-                if !model.query.isEmpty {
-                    Button("用它新建") {
-                        model.newDraft.address = model.query
-                        model.panel = .new
-                    }
-                    .buttonStyle(ActionButtonStyle())
+                if model.query.isEmpty {
+                    Button("看全部") { model.clearFilters() }.buttonStyle(ActionButtonStyle())
+                } else {
+                    Button(model.matchesOutsideTag > 0 ? "在全部里看（\(model.matchesOutsideTag)）" : "用它新建", action: noMatchAction)
+                        .buttonStyle(ActionButtonStyle()).help("↩")
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var noMatchText: String {
+        if model.query.isEmpty { return "这个标签下没有连接" }
+        return model.matchesOutsideTag > 0 ? "「\(model.tag ?? "")」里没有「\(model.query)」" : "没有匹配「\(model.query)」的连接"
+    }
+
+    /// 回车和按钮做同一件事
+    private func noMatchAction() {
+        if model.matchesOutsideTag > 0 { model.tag = nil } else { model.startNew(from: model.query) }
     }
 
     private var firstRun: some View {

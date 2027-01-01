@@ -24,7 +24,7 @@ After an update, macOS may ask again before SSHDock can use passwords in your ke
 
 - **Search and connect.** Search by name, address, user or tag. The first result is already selected, so Return connects.
 - **Call it from anywhere.** Set a global shortcut to open the search over any app. SSHDock can start at login and stay in the menu bar.
-- **Number keys.** Give a machine a digit and connect with ⌘1–⌘9.
+- **Number keys.** Right-click a machine to pin it, then connect with ⌘1–⌘9.
 - **Paste to add.** The address field accepts `user@host:port` or a whole `ssh -p 2222 -i … user@host` command.
 - **Import from `~/.ssh/config`.** SSHDock only reads the file. It still connects by alias, so jump hosts and other settings keep working.
 - **Automatic backups.** One file for each day you change something, the last 10 kept. You can also export and import. Backups never contain passwords.

@@ -25,7 +25,7 @@ struct MenuBarPanel: View {
                     guard let current, let i = items.firstIndex(of: current) else { return }
                     selectedID = items[min(max(i + step, 0), items.count - 1)].id
                 },
-                onSubmit: { if let current { connect(current) } },
+                onSubmit: { if let current { connect(current) } else { startNew() } },
                 onCancel: { if query.isEmpty { close() } else { query = "" } }
             )
             .padding(.horizontal, 16)
@@ -33,9 +33,11 @@ struct MenuBarPanel: View {
             .separator(.bottom)
 
             if items.isEmpty {
-                Text(model.connections.isEmpty ? "还没有连接" : "没有匹配的连接")
-                    .foregroundStyle(Color(rgb: palette.secondary))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 12) {
+                    Text(model.connections.isEmpty ? "还没有连接" : "没有匹配的连接").foregroundStyle(Color(rgb: palette.secondary))
+                    Button(query.isEmpty ? "新建连接" : "用它新建", action: startNew).buttonStyle(ActionButtonStyle()).help("↩")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -60,9 +62,33 @@ struct MenuBarPanel: View {
 
             if quick == nil { footer }
         }
-        .frame(width: quick == nil ? 360 : QuickPanel.size.width, height: quick == nil ? 440 : QuickPanel.size.height)
+        .frame(width: quick == nil ? 360 : QuickPanel.size.width, height: height)
+        .background { digitKeys }
         .onChange(of: query) { selectedID = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in query = "" }
+    }
+
+    /// 机器少就矮一点。按总数算，打字筛选时不会忽高忽低。
+    private var height: CGFloat {
+        let limit = quick == nil ? 440 : QuickPanel.size.height
+        guard model.notice?.kind != .error else { return limit }
+        let chrome: CGFloat = quick == nil ? 52 + 44 : 52
+        return min(limit, chrome + 16 + 36 * CGFloat(max(model.connections.count, 3)))
+    }
+
+    /// 行上标着 ⌘1，在面板里就要能按，不管有没有被筛掉
+    private var digitKeys: some View {
+        ForEach(model.connections.filter { $0.slot > 0 }, id: \.id) { item in
+            Button("") { connect(item) }.keyboardShortcut(KeyEquivalent(Character("\(item.slot)")))
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func startNew() {
+        let text = query        // 关掉面板时会清空
+        openMainWindow()
+        model.startNew(from: text)
     }
 
     private var footer: some View {

@@ -27,7 +27,7 @@ struct ConnectionPanel: View {
                     draft: Binding(get: { model.draft(for: item) }, set: { model.setDraft($0, for: item) }),
                     hasSecret: model.passwords.contains(item.id),
                     readSecret: { try model.passwords.password(for: item.id) },
-                    slots: slotOwners(except: item.id), isNew: false, submit: { model.save(item) }
+                    slots: slotOwners(except: item.id), savedSlot: item.slot, isNew: false, submit: { model.save(item) }
                 ) { showProblem in
                     if model.drafts[item.id] == nil {
                         Button("删除连接") { model.delete(item) }
@@ -73,6 +73,8 @@ private struct DraftForm<Footer: View>: View {
     let hasSecret: Bool
     var readSecret: () throws -> String? = { nil }
     let slots: [Int: String]
+    /// 现在占着的数字；换到别人的数字时，这个给对方
+    var savedSlot = 0
     let isNew: Bool
     var importAction: (() -> Void)?
     let submit: () -> Void
@@ -202,13 +204,13 @@ private struct DraftForm<Footer: View>: View {
 
     private var slotPicker: some View {
         VStack(alignment: .leading, spacing: 4) {
-            FieldLabel("快捷键")
+            FieldLabel("固定到快捷键")
             HStack(spacing: 2) {
                 ForEach(1..<10) { n in
                     let on = draft.slot == n
                     let owner = slots[n]
                     Button { draft.slot = on ? 0 : n } label: {
-                        Text("\(n)").monospacedDigit()
+                        Text("⌘\(n)").font(.system(size: 12)).monospacedDigit()
                             .foregroundStyle(Color(rgb: owner == nil || on ? palette.text : palette.secondary))
                             .frame(maxWidth: .infinity).frame(height: Metrics.control)
                             .background(Color(rgb: palette.selected).opacity(on ? 1 : 0), in: .rect(cornerRadius: Metrics.radius))
@@ -219,6 +221,11 @@ private struct DraftForm<Footer: View>: View {
                     .accessibilityLabel(owner.map { "⌘\(n)，现在是 \($0)" } ?? "⌘\(n)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
+            }
+            if let owner = slots[draft.slot] {
+                Text(savedSlot > 0 ? "保存后和「\(owner)」对调" : "保存后「\(owner)」不再固定")
+                    .font(.system(size: 12)).foregroundStyle(Color(rgb: palette.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
