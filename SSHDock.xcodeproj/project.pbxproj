@@ -187,10 +187,10 @@
 				};
 			};
 			buildConfigurationList = D3648C1E2F919AB8008C9E54 /* Build configuration list for PBXProject "SSHDock" */;
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				"zh-Hans",
 				Base,
 			);
 			mainGroup = D3648C1A2F919AB8008C9E54;

@@ -6,8 +6,7 @@ import SwiftData
 
 /// SwiftData model that represents a saved SSH connection entry.
 ///
-/// Note: This model stores metadata and references to key paths only. Do not
-/// store private key contents or sensitive secrets here.
+/// 只存连接信息和私钥路径。密码在钥匙串里（见 PasswordStore），不要加到这里。
 @Model
 final class ConnectionItem: Identifiable {
     @Attribute(.unique) var id: UUID
@@ -27,9 +26,6 @@ final class ConnectionItem: Identifiable {
     /// Path to private key file (e.g. "~/.ssh/id_ed25519")
     var sshKeyPath: String?
 
-    /// Optional password (will use expect script if present)
-    var password: String?
-
     /// Additional raw ssh options (advanced users)
     var sshOptions: String?
 
@@ -38,12 +34,30 @@ final class ConnectionItem: Identifiable {
 
     /// 便捷计算属性，供 UI 和业务层使用
     var tags: [String] {
-        get { tagsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+        get { Self.parseTags(tagsRaw) }
         set { tagsRaw = newValue.joined(separator: ",") }
     }
 
-    /// Whether this connection is favorited (shown in menu bar quickly)
-    var isFavorite: Bool
+    static func parseTags(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(whereSeparator: { ",，".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    var displayName: String { name.isEmpty ? host : name }
+
+    /// 列表里显示的地址；从 ssh config 导入的显示实际地址，而不是别名
+    var address: String { resolvedAddress ?? sshAddress.text }
+
+    /// 连接时真正使用的地址
+    var sshAddress: SSHAddress { SSHAddress(user: user, host: host, port: port) }
+
+    /// 从 ssh config 导入时记下的实际地址，只用来显示和搜索
+    var resolvedAddress: String?
+
+    /// 固定在最前，并用 ⌘1–⌘9 连接；0 表示没有固定
+    var slot: Int = 0
 
     /// Last used timestamp
     var lastUsedAt: Date?
@@ -61,10 +75,10 @@ final class ConnectionItem: Identifiable {
         user: String? = nil,
         port: Int = 22,
         sshKeyPath: String? = nil,
-        password: String? = nil,
         sshOptions: String? = nil,
         tags: [String] = [],
-        isFavorite: Bool = false,
+        slot: Int = 0,
+        resolvedAddress: String? = nil,
         lastUsedAt: Date? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -75,10 +89,10 @@ final class ConnectionItem: Identifiable {
         self.user = user
         self.port = port
         self.sshKeyPath = sshKeyPath
-        self.password = password
         self.sshOptions = sshOptions
         self.tagsRaw = tags.joined(separator: ",")
-        self.isFavorite = isFavorite
+        self.slot = slot
+        self.resolvedAddress = resolvedAddress
         self.lastUsedAt = lastUsedAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt

@@ -68,7 +68,7 @@ struct CommandGeneratorTests {
     }
 
     @Test func shellEscapeQuotes() {
-        let result = SSHCommandGenerator.shellEscape("it's a test")
+        let result = ShellWords.quote("it's a test")
         #expect(result == "'it'\\''s a test'")
     }
 
@@ -94,5 +94,40 @@ struct CommandGeneratorTests {
         #expect(cmd.hasPrefix("scp"))
         #expect(cmd.contains("-P 2222"))
         #expect(cmd.contains("ubuntu@example.com"))
+    }
+
+    // MARK: - 额外参数与注入
+
+    @Test func optionsAreSplitLikeAShell() throws {
+        #expect(try SSHCommandGenerator.splitOptions(#"-o "ProxyCommand=nc %h %p"  -A"#) == ["-o", "ProxyCommand=nc %h %p", "-A"])
+        #expect(try SSHCommandGenerator.splitOptions(#"a\ b 'c d' "" "#) == ["a b", "c d", ""])
+        #expect(throws: CommandGenerationError.invalidOptions) { try SSHCommandGenerator.splitOptions("-o 'x") }
+    }
+
+    @Test func optionsCannotRunOtherCommands() throws {
+        let item = ConnectionItem(name: "", host: "h", sshOptions: "-v; touch $(x)")
+        #expect(try SSHCommandGenerator.generateSSHCommand(for: item) == "ssh '-v;' touch '$(x)' h")
+    }
+
+    @Test(arguments: ["-oProxyCommand=x", "a b", "a\nb"])
+    func rejectsBadHost(_ host: String) {
+        #expect(throws: CommandGenerationError.invalidHost(host)) {
+            try SSHCommandGenerator.generateSSHCommand(for: ConnectionItem(name: "", host: host))
+        }
+    }
+
+    // MARK: - 带密码启动
+
+    @Test func launchWithoutPasswordIsPlainSSH() throws {
+        let item = ConnectionItem(name: "", host: "h", user: "u")
+        #expect(try SSHCommandGenerator.generateLaunchCommand(for: item, hasPassword: false) == "ssh u@h")
+    }
+
+    @Test func launchWithPasswordUsesHelper() throws {
+        let item = ConnectionItem(name: "", host: "h", user: "u", sshOptions: "-v")
+        let cmd = try SSHCommandGenerator.generateLaunchCommand(for: item, hasPassword: true, helperPath: "/A pp/SSHDock")
+        #expect(cmd.hasPrefix("/usr/bin/env 'SSH_ASKPASS=/A pp/SSHDock' SSH_ASKPASS_REQUIRE=force "))
+        #expect(cmd.contains(item.id.uuidString))
+        #expect(cmd.hasSuffix("/usr/bin/ssh -v -o NumberOfPasswordPrompts=1 u@h"))
     }
 }

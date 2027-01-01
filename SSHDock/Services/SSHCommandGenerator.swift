@@ -7,17 +7,20 @@ import Foundation
 
 enum CommandGenerationError: Error, LocalizedError, Equatable {
     case emptyHost
+    case invalidHost(String)
+    case invalidUser(String)
     case invalidPort(Int)
-    case invalidKeyPath(String)
+    case invalidPath(String)
+    case invalidOptions
 
     var errorDescription: String? {
         switch self {
-        case .emptyHost:
-            return "主机名不能为空"
-        case .invalidPort(let p):
-            return "端口号无效：\(p)（应在 1-65535 之间）"
-        case .invalidKeyPath(let path):
-            return "私钥路径无效：\(path)"
+        case .emptyHost: return "主机名不能为空"
+        case .invalidHost(let h): return "主机名无效：\(h)"
+        case .invalidUser(let u): return "用户名无效：\(u)"
+        case .invalidPort(let p): return "端口号无效：\(p)（应在 1-65535 之间）"
+        case .invalidPath(let p): return "路径无效：\(p)"
+        case .invalidOptions: return "额外参数里的引号没有成对"
         }
     }
 }
@@ -26,97 +29,51 @@ enum CommandGenerationError: Error, LocalizedError, Equatable {
 
 struct SSHCommandGenerator {
 
-    static func generateSSHCommand(
+    /// 给人看、给人复制的命令，不含密码。
+    static func generateSSHCommand(for item: ConnectionItem) throws -> String {
+        let args = try generateSSHArguments(for: item)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+        // 家目录写成 ~ 更短，也不带用户名；要加引号的路径里 ~ 不会展开，保持原样
+        return ShellWords.join(["ssh"] + args.map {
+            $0.hasPrefix(home) && ShellWords.quoteIfNeeded($0) == $0 ? "~/" + $0.dropFirst(home.count) : $0
+        })
+    }
+
+    /// 交给终端执行的命令。有保存的密码时，让 ssh 通过 AskPass 向本程序要，命令里没有密码。
+    static func generateLaunchCommand(
         for item: ConnectionItem,
-        additionalArgs: [String] = []
+        hasPassword: Bool,
+        promptHost: String? = nil,
+        helperPath: String = Bundle.main.executablePath ?? ""
     ) throws -> String {
-        try validate(item)
+        guard hasPassword, !helperPath.isEmpty else { return try generateSSHCommand(for: item) }
 
-        var parts = ["ssh"]
-
-        if let keyPath = item.sshKeyPath, !keyPath.isEmpty {
-            parts += ["-i", shellEscape(expandTilde(keyPath))]
+        var env = [
+            "SSH_ASKPASS=\(helperPath)",
+            "SSH_ASKPASS_REQUIRE=force",
+            "\(AskPass.idKey)=\(item.id.uuidString)",
+            "\(AskPass.hostKey)=\(promptHost ?? trimmed(item.host))"
+        ]
+        if let key = keyPath(item) { env.append("\(AskPass.identityKey)=\(key)") }
+        if let dir = AppEnvironment.customDataDirectory {
+            env.append("\(AppEnvironment.dataDirectoryKey)=\(dir)")
         }
-
-        if item.port != 22 {
-            parts += ["-p", "\(item.port)"]
-        }
-
-        if let opts = item.sshOptions, !opts.isEmpty {
-            parts.append(opts)
-        }
-
-        parts.append(userHost(item))
-
-        if !additionalArgs.isEmpty {
-            parts.append("--")
-            parts += additionalArgs.map { shellEscape($0) }
-        }
-
-        let baseCmd = parts.joined(separator: " ")
-
-        // 有密码时用 expect 脚本 + base64 编码方式传递，避免所有引号嵌套问题
-        if let pwd = item.password, !pwd.isEmpty {
-            // Tcl 双引号内需要转义的字符
-            let tclPwd = pwd
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "$", with: "\\$")
-                .replacingOccurrences(of: "[", with: "\\[")
-                .replacingOccurrences(of: "]", with: "\\]")
-
-            // 构造完整的 expect 脚本内容（注意使用 \r 字面两字符，Tcl 会解释为 CR）
-            // log_user 0 抑制 spawn 回显与密码提示；发送密码后 log_user 1 再把控制权交还用户
-            let expectScript = """
-            log_user 0
-            set timeout 60
-            spawn \(baseCmd)
-            expect {
-                "*(yes/no)*" { send "yes\\r"; exp_continue }
-                "*assword:*" { send "\(tclPwd)\\r" }
-                "*assphrase*" { send "\(tclPwd)\\r" }
-            }
-            log_user 1
-            interact
-            """
-
-            // base64 编码，彻底避免 shell / AppleScript 的各种引号嵌套难题
-            let base64 = expectScript.data(using: .utf8)!.base64EncodedString()
-
-            // 单行 bash 命令：解码写入临时文件 → expect 执行 → 清理
-            return "F=/tmp/sshdock_$$_$RANDOM.exp; echo \(base64) | base64 -d > \"$F\"; /usr/bin/expect -f \"$F\"; rm -f \"$F\""
-        }
-
-        return baseCmd
+        // 密码存错时只试一次，免得连续失败被服务器封禁。放在用户参数之后：ssh 以先出现的为准。
+        let args = try generateSSHArguments(for: item, trailingOptions: ["-o", "NumberOfPasswordPrompts=1"])
+        return ShellWords.join(["/usr/bin/env"] + env + ["/usr/bin/ssh"] + args)
     }
 
     static func generateSSHArguments(
         for item: ConnectionItem,
-        additionalArgs: [String] = []
+        trailingOptions: [String] = []
     ) throws -> [String] {
         try validate(item)
-
         var args: [String] = []
-
-        if let keyPath = item.sshKeyPath, !keyPath.isEmpty {
-            args += ["-i", expandTilde(keyPath)]
-        }
-
-        if item.port != 22 {
-            args += ["-p", "\(item.port)"]
-        }
-
-        if let opts = item.sshOptions, !opts.isEmpty {
-            args += opts.split(separator: " ").map(String.init)
-        }
-
+        if let key = keyPath(item) { args += ["-i", key] }
+        if item.port != 22 { args += ["-p", "\(item.port)"] }
+        args += try splitOptions(item.sshOptions ?? "")
+        args += trailingOptions
         args.append(userHost(item))
-
-        if !additionalArgs.isEmpty {
-            args.append("--")
-            args += additionalArgs
-        }
-
         return args
     }
 
@@ -128,31 +85,30 @@ struct SSHCommandGenerator {
         remotePath: String
     ) throws -> String {
         try validate(item)
-        guard !localPath.isEmpty else { throw CommandGenerationError.invalidKeyPath(localPath) }
+        guard !localPath.isEmpty else { throw CommandGenerationError.invalidPath(localPath) }
 
-        var parts = ["scp"]
-
-        if let keyPath = item.sshKeyPath, !keyPath.isEmpty {
-            parts += ["-i", shellEscape(expandTilde(keyPath))]
-        }
-
-        if item.port != 22 {
-            parts += ["-P", "\(item.port)"]
-        }
-
-        parts.append(shellEscape(localPath))
-        parts.append("\(userHost(item)):\(shellEscape(remotePath))")
-
-        return parts.joined(separator: " ")
+        var args = ["scp"]
+        if let key = keyPath(item) { args += ["-i", key] }
+        if item.port != 22 { args += ["-P", "\(item.port)"] }
+        args += [localPath, "\(userHost(item)):\(remotePath)"]
+        return ShellWords.join(args)
     }
 
     // MARK: - Helpers
 
     static func userHost(_ item: ConnectionItem) -> String {
-        if let user = item.user, !user.isEmpty {
-            return "\(user)@\(item.host)"
-        }
-        return item.host
+        let user = trimmed(item.user ?? "")
+        let host = trimmed(item.host)
+        return user.isEmpty ? host : "\(user)@\(host)"
+    }
+
+    private static func keyPath(_ item: ConnectionItem) -> String? {
+        let path = trimmed(item.sshKeyPath ?? "")
+        return path.isEmpty ? nil : expandTilde(path)
+    }
+
+    private static func trimmed(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func expandTilde(_ path: String) -> String {
@@ -163,19 +119,46 @@ struct SSHCommandGenerator {
         return path
     }
 
-    static func shellEscape(_ s: String) -> String {
-        let escaped = s.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(escaped)'"
+    /// 拆开额外参数，之后逐个转义，避免里面的 ; 或 $() 被终端执行。
+    static func splitOptions(_ text: String) throws -> [String] {
+        do { return try ShellWords.split(text) } catch { throw CommandGenerationError.invalidOptions }
+    }
+
+    /// 别名在 ssh config 里可能指向别的主机名，而密码提示里写的是实际主机名。问 ssh 自己最准。
+    @concurrent nonisolated static func actualHost(sshArguments: [String]) async -> String? {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = ["-G"] + sshArguments
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        return String(decoding: data, as: UTF8.self)
+            .split(separator: "\n").first { $0.hasPrefix("hostname ") }
+            .map { String($0.dropFirst("hostname ".count)) }
     }
 
     // MARK: - Validation
 
     static func validate(_ item: ConnectionItem) throws {
-        guard !item.host.trimmingCharacters(in: .whitespaces).isEmpty else {
-            throw CommandGenerationError.emptyHost
-        }
+        let host = trimmed(item.host)
+        guard !host.isEmpty else { throw CommandGenerationError.emptyHost }
+        guard isPlainWord(host) else { throw CommandGenerationError.invalidHost(host) }
+        let user = trimmed(item.user ?? "")
+        guard user.isEmpty || isPlainWord(user) else { throw CommandGenerationError.invalidUser(user) }
         guard (1...65535).contains(item.port) else {
             throw CommandGenerationError.invalidPort(item.port)
+        }
+    }
+
+    /// 以 - 开头会被 ssh 当成选项；空白和控制字符不可能出现在主机名或用户名里。
+    private static func isPlainWord(_ s: String) -> Bool {
+        !s.hasPrefix("-") && !s.unicodeScalars.contains {
+            CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
         }
     }
 }

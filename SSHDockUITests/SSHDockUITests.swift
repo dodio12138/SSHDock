@@ -4,38 +4,84 @@
 //
 //  Created by LevyZhang on 16/04/2026.
 //
+//  会启动 App 并占用键盘和鼠标，跑的时候不要操作电脑。
 
 import XCTest
 
 final class SSHDockUITests: XCTestCase {
 
     override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-
-        // In UI tests it is usually best to stop immediately when a failure occurs.
         continueAfterFailure = false
-
-        // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
-    }
-
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
     @MainActor
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    private func launchIsolated() -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment["SSHDOCK_IN_MEMORY"] = "1"   // 不碰真实数据
         app.launch()
-
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        return app
     }
 
     @MainActor
-    func testLaunchPerformance() throws {
-        // This measures how long it takes to launch your application.
-        measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
+    private func add(_ address: String, to app: XCUIApplication) {
+        app.typeKey("n", modifierFlags: .command)
+        let field = app.textFields["地址"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.typeText(address)           // 打开时焦点就在地址
+        // 开着拼音时还没选字就点按钮，也要用眼前看到的内容
+        app.buttons["添加"].click()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testAddSearchAndDelete() throws {
+        let app = launchIsolated()
+        add("root@host.test:2222", to: app)
+        add("web.test", to: app)
+        app.buttons["host.test，root@host.test:2222"].click()
+        app.typeKey(.delete, modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.buttons["撤销"].waitForExistence(timeout: 3))
+        app.buttons["撤销"].click()
+        XCTAssertTrue(app.buttons["host.test，root@host.test:2222"].waitForExistence(timeout: 3))
+    }
+
+    /// 关掉主窗口后，菜单栏里仍然能找到每台机器，也能把窗口打开。
+    @MainActor
+    func testMenuBarPanel() throws {
+        let app = launchIsolated()
+        add("host.test", to: app)
+        app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        app.menuBars.statusItems.firstMatch.click()
+        if !app.buttons["连接 host.test，host.test"].waitForExistence(timeout: 3) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "menubar-missing"; shot.lifetime = .keepAlways; add(shot)
         }
+        XCTAssertTrue(app.buttons["连接 host.test，host.test"].waitForExistence(timeout: 3))
+        app.typeKey(.escape, modifierFlags: [])         // 关掉再开，一次就要能打开
+        XCTAssertTrue(app.buttons["打开 SSHDock"].waitForNonExistence(timeout: 3))
+        app.menuBars.statusItems.firstMatch.click()
+        XCTAssertTrue(app.buttons["打开 SSHDock"].waitForExistence(timeout: 3))
+        app.typeText("zzz")                             // 焦点在搜索框
+        XCTAssertTrue(app.staticTexts["没有匹配的连接"].waitForExistence(timeout: 3))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "menubar"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["打开 SSHDock"].click()
+        XCTAssertTrue(app.buttons["新建连接"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["打开 SSHDock"].exists)   // 面板随之关上
+    }
+
+    /// 开着拼音输入法，能打出中文，也不丢字母。没开时打出来的就是字母。
+    @MainActor
+    func testComposing() throws {
+        let app = launchIsolated()
+        app.typeKey("n", modifierFlags: .command)
+        let address = app.textFields["地址"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        app.typeText("root@host.test")
+        XCTAssertEqual(address.value as? String, "root@host.test")
+        let name = app.textFields["名称"].firstMatch
+        name.click()
+        app.typeText("ceshi ")
+        XCTAssertTrue(["测试", "ceshi "].contains(name.value as? String))
     }
 }

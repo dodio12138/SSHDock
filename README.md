@@ -1,63 +1,67 @@
 # SSHDock
 
-一个面向 macOS 的 SSH 登录入口管理工具，让你以更直观的方式保存、命名、备注和分类 SSH 连接，一键启动到 Terminal / iTerm。
+macOS 上的 SSH 连接列表：打字，回车，连上。
 
-![macOS](https://img.shields.io/badge/macOS-13%2B-blue)
+![macOS](https://img.shields.io/badge/macOS-15.7%2B-blue)
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-%E2%9C%93-green)
 
-## ✨ 特性
+![主窗口](docs/screenshot.png)
 
-- 🖥 **原生 macOS 体验** — Swift + SwiftUI + AppKit 构建
-- 📂 **连接管理** — 名称、主机、用户、端口、密钥路径、标签、收藏
-- 🔐 **密码直连** — 通过 expect 自动注入密码，无需每次手输
-- ⭐ **收藏 & 最近使用** — 侧边栏按组展示，常用连接一眼可见
-- 🔍 **快速搜索** — 按名称 / 主机 / 标签模糊匹配
-- 🍎 **菜单栏快捷启动** — 点击状态栏图标即可打开收藏的连接
-- 🎨 **现代化 UI** — 服务器彩色头像、Hover 反馈、Toast 提示、卡片化表单
-- ⌨️ **快捷键** — ⌘N 新建、⌘R 启动、⌘F 搜索、⌘, 设置
-- 🚀 **多终端支持** — Terminal.app / iTerm2 / 自定义终端应用
+## 功能
 
-## 📦 技术栈
+- **搜索即连接**：名称、地址、用户名、标签都能搜，中文名可以直接打拼音；第一个结果自动选中，回车就连
+- **常用的用数字键**：给连接设快捷键 1–9，按 ⌘1–⌘9 直接连
+- **粘贴就能新建**：地址栏认得 `user@host:port` 和整条 `ssh -p 2222 -i … user@host` 命令
+- **从 `~/.ssh/config` 导入**：只读不写；导入后仍用别名连接，跳板机等设置继续按配置文件生效
+- **菜单栏面板**：同样的搜索和次序，每台机器都在
+- **密码存在钥匙串**：连接时直接交给 ssh，不经过命令行和剪贴板
+- **删除可以撤销**，修改有保存和还原
+- **五套配色**，各有深浅两版，可以跟随系统
+- 支持 Terminal、iTerm，以及其他能打开 `.command` 文件的终端
 
-| 层 | 技术 |
+## 快捷键
+
+| 键 | 作用 |
 |----|------|
-| 数据持久化 | SwiftData |
-| UI | SwiftUI |
-| 菜单栏 | AppKit NSStatusItem |
-| 终端拉起 | AppleScript + 临时脚本 |
-| 密码自动化 | macOS 内置 expect |
+| ↑ ↓ / ↩ | 选择 / 连接 |
+| ⌘1–⌘9 | 连接固定的机器 |
+| ⌘N | 新建 |
+| ⌘E | 打开或收起编辑面板 |
+| ⇧⌘C | 复制命令 |
+| ⇧⌘⌫ | 删除 |
+| ⇧⌘I | 从 ssh config 导入 |
+| ⌘, | 设置 |
 
-## 🏗 架构
+## 代码结构
 
 ```
 SSHDock/
+├── SSHDockApp.swift        # 入口、窗口、菜单栏、菜单命令
+├── ContentView.swift       # 主窗口
 ├── Models/
-│   ├── ConnectionItem.swift       # SwiftData 连接模型
-│   └── AppSettings.swift          # UserDefaults 首选项
-├── Services/
-│   ├── SSHCommandGenerator.swift  # SSH / SCP 命令拼装
-│   └── TerminalLauncher.swift     # 终端拉起
-├── Controllers/
-│   └── MenuBarController.swift    # NSStatusItem 菜单栏
-├── Views/
-│   ├── ConnectionDetailView.swift # 详情与编辑页
-│   ├── SettingsView.swift         # 设置面板
-│   └── UIComponents.swift         # 通用组件（头像、Chip、Toast）
-└── ContentView.swift              # 主窗口
+│   ├── AppModel.swift          # 全部操作和状态：搜索、连接、编辑、删除、导入
+│   ├── ConnectionItem.swift    # 存盘的连接
+│   ├── ConnectionDraft.swift   # 正在填、还没保存的内容
+│   ├── SSHAddress.swift        # 认地址和 ssh 命令
+│   └── AppSettings.swift       # 首选项
+├── Services/                   # 数据库、钥匙串、ssh config、命令拼装、终端
+└── Views/                      # 列表、面板、菜单栏、设置、控件、配色
 ```
 
-## 🚀 开始使用
+界面规范和加配色的方法见 [docs/UI.md](docs/UI.md)。
+
+## 开始使用
 
 ### 要求
 
-- macOS 13.0 或更高
-- Xcode 15 或更高
+- macOS 15.7 或更高
+- Xcode 26 或更高
 
 ### 构建运行
 
 ```bash
-git clone https://github.com/<your-username>/SSHDock.git
+git clone https://github.com/dodio12138/SSHDock.git
 cd SSHDock
 open SSHDock.xcodeproj
 ```
@@ -66,21 +70,24 @@ open SSHDock.xcodeproj
 
 ### 权限说明
 
-首次启动时 macOS 会请求「自动化」权限以控制 Terminal / iTerm 执行 SSH 命令，请点击允许。可在 **系统设置 → 隐私与安全性 → 自动化** 中管理。
+首次连接时 macOS 会请求「自动化」权限以控制 Terminal / iTerm 执行 SSH 命令，请点击允许。可在 **系统设置 → 隐私与安全性 → 自动化** 中管理。
 
-## 📝 使用说明
-
-1. **新建连接**：点击左上角 `+` 或 `⌘N`，填写主机等信息
-2. **启动连接**：双击列表项，或选中后点右上角「▶ 连接」(`⌘R`)
-3. **收藏**：点击右侧详情页星标，或行内右键菜单
-4. **菜单栏快速启动**：点击状态栏 🖥 图标，直接选择收藏的连接
-
-## 🔒 安全说明
+## 安全说明
 
 - 私钥**只保存路径**，不保存内容
-- 密码保存在本地 SwiftData 数据库（`~/Library/Application Support/...`），**未加密**
-- 仅建议在个人设备上保存密码；生产环境请用 SSH Key
+- 密码只存在 macOS 钥匙串，不进数据库、命令行、临时文件和剪贴板
+- 保存的密码只回答目标主机的密码提示和指定私钥的口令；主机指纹、验证码、跳板机密码由你在终端里回答
+- 密码存错时只试一次，避免连续失败被服务器封禁
+- 连接数据在 `~/Library/Application Support/SSHDock/`，打不开时只提示，不会删除
 
-## 📄 License
+## 测试与试用
 
-MIT
+测试只用内存，不碰真实数据。想手动试用又不影响自己的连接，可以指定独立的数据目录：
+
+```bash
+SSHDOCK_DATA_DIR=/tmp/sshdock-try /path/to/SSHDock.app/Contents/MacOS/SSHDock
+```
+
+## License
+
+[MIT](LICENSE)

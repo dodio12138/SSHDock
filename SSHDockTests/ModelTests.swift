@@ -62,17 +62,17 @@ struct ModelTests {
         #expect(fetched.isEmpty)
     }
 
-    @Test func tagsAndFavorite() throws {
+    @Test func tagsAndSlot() throws {
         let container = try makeContainer()
         let ctx = container.mainContext
 
-        let item = ConnectionItem(name: "Tagged", host: "t.com", tags: ["prod", "web"], isFavorite: true)
+        let item = ConnectionItem(name: "Tagged", host: "t.com", tags: ["prod", "web"], slot: 3)
         ctx.insert(item)
         try ctx.save()
 
         let fetched = try ctx.fetch(FetchDescriptor<ConnectionItem>()).first
         #expect(fetched?.tags.contains("prod") == true)
-        #expect(fetched?.isFavorite == true)
+        #expect(fetched?.slot == 3)
     }
 
     @Test func lastUsedAtUpdates() throws {
@@ -91,5 +91,9 @@ struct ModelTests {
 
         let fetched = try ctx.fetch(FetchDescriptor<ConnectionItem>()).first
         #expect(fetched?.lastUsedAt != nil)
+    }
+
+    @Test func tagParsing() {
+        #expect(ConnectionItem.parseTags("web, prod，web,, ") == ["web", "prod"])
     }
 }

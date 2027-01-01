@@ -1,0 +1,2 @@
+/* 界面只有中文；有这个文件，系统菜单也会用中文。 */
+"CFBundleDisplayName" = "SSHDock";

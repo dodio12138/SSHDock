@@ -5,52 +5,60 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Form {
-            // ── 终端 ───────────────────────────────────────
+            Section("外观") {
+                Picker("明暗", selection: $settings.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                LabeledContent("配色") {
+                    HStack(spacing: 4) { ForEach(Theme.all) { swatch($0) } }
+                }
+            }
+
             Section("终端") {
-                Picker("首选终端", selection: $settings.preferredTerminal) {
-                    ForEach(PreferredTerminal.allCases) { terminal in
-                        Text(terminal.displayName).tag(terminal)
-                    }
+                Picker("打开方式", selection: $settings.preferredTerminal) {
+                    ForEach(PreferredTerminal.allCases) { Text($0.displayName).tag($0) }
                 }
                 .pickerStyle(.segmented)
 
                 if settings.preferredTerminal == .custom {
-                    LabeledContent("应用名称") {
-                        TextField("Hyper", text: $settings.customTerminalApp)
-                            .textFieldStyle(.plain)
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-            }
-
-            // ── SSH 默认值 ─────────────────────────────────
-            Section("SSH 默认值") {
-                LabeledContent("默认端口") {
-                    TextField("22", value: $settings.defaultPort, format: .number)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 60)
-                }
-            }
-
-            // ── 菜单栏 ─────────────────────────────────────
-            Section("菜单栏") {
-                LabeledContent("最多显示条数") {
-                    Stepper("\(settings.menuBarMaxItems) 条",
-                            value: $settings.menuBarMaxItems, in: 1...20)
+                    TextField("应用名称", text: $settings.customTerminalApp, prompt: Text("Ghostty"))
+                        .help("需要能打开 .command 文件")
                 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420)
-        .padding()
+        .scrollDisabled(true)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
         .navigationTitle("设置")
     }
-}
 
-#Preview {
-    SettingsView()
+    private func swatch(_ theme: Theme) -> some View {
+        let palette = theme.palette(scheme)
+        let on = settings.themeName == theme.name
+        return Button { settings.themeName = theme.name } label: {
+            VStack(spacing: 4) {
+                HStack(spacing: 0) {
+                    Color(rgb: palette.bg)
+                    Color(rgb: palette.accent)
+                }
+                .frame(width: 36, height: 22)
+                .clipShape(.rect(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(rgb: palette.control)))
+                Text(theme.name).font(.system(size: 12)).fontWeight(on ? .semibold : .regular).foregroundStyle(.primary)
+            }
+            .padding(6)
+            .background(Color.primary.opacity(on ? 0.1 : 0), in: .rect(cornerRadius: Metrics.rowRadius))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
 }
