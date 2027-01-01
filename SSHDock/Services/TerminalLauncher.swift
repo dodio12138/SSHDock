@@ -41,24 +41,43 @@ struct TerminalLauncher {
         """
     }
 
-    /// 先看 iTerm 有没有开着窗口，再激活它：激活会让没开的 iTerm 自己开一个。
+    /// iTerm 没开时，启动会自带一个窗口，直接用它，免得旁边多出一个空的。
+    /// 那个窗口也可能是恢复出来的旧会话，所以只用几秒内刚开的。
     static func iTermScript(_ command: String, tab: Bool) -> String {
         """
-        set useTab to false
-        if \(tab) and application "iTerm" is running then
-            tell application "iTerm" to set useTab to (count of windows) > 0
-        end if
+        set wasRunning to application "iTerm" is running
+        set ready to false
         tell application "iTerm"
             activate
-            if useTab then
-                tell current window to create tab with default profile
+            if wasRunning then
+                if \(tab) and (count of windows) > 0 then
+                    tell current window to create tab with default profile
+                    set ready to true
+                end if
             else
-                create window with default profile
+                repeat 20 times
+                    if (count of windows) > 0 then exit repeat
+                    delay 0.1
+                end repeat
+                if (count of windows) = 1 then
+                    set device to tty of current session of current window
+                    tell me to set ready to isNew(device)
+                end if
             end if
+            if not ready then create window with default profile
             tell current session of current window
                 write text \(appleScriptEscape(command))
             end tell
         end tell
+
+        on isNew(device)
+            try
+                set ages to do shell script "/bin/ps -o etime= -t " & quoted form of device
+                return ages is not "" and (do shell script "echo " & quoted form of ages & " | /usr/bin/grep -cv '00:0[0-9]$' || true") is "0"
+            on error
+                return false
+            end try
+        end isNew
         """
     }
 
