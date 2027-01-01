@@ -43,23 +43,42 @@ enum ConnectionStore {
     private static func importLegacyOnce(into container: ModelContainer) {
         let key = "didImportLegacyStores"
         guard !AppEnvironment.defaults.bool(forKey: key) else { return }
-        do {
-            for url in legacyStores where FileManager.default.fileExists(atPath: url.path) {
-                try importLegacy(from: url, into: container.mainContext, passwords: PasswordStore.shared)
-            }
+        // 有读不了的就下次启动再试；已经导入的按 id 认得，不会重复
+        if importLegacy(fromAll: legacyStores, into: container.mainContext, passwords: PasswordStore.shared) {
             AppEnvironment.defaults.set(true, forKey: key)
-        } catch {
-            // 旧文件原样保留，下次启动再试
-            NSLog("SSHDock: 导入旧数据失败：%@", error.localizedDescription)
         }
     }
 
-    /// 只读打开旧库，把连接抄进新库。旧库可能属于别的程序，所以绝不写它，也不让 SwiftData 打开它。
+    /// 逐个导入，一个读不了不影响其他的。全部成功才返回 true。
+    static func importLegacy(fromAll urls: [URL], into context: ModelContext, passwords: any PasswordStoring) -> Bool {
+        var complete = true
+        for url in urls where FileManager.default.fileExists(atPath: url.path) {
+            do { try importLegacy(from: url, into: context, passwords: passwords) } catch {
+                complete = false
+                NSLog("SSHDock: 导入旧数据失败（%@）：%@", url.path, error.localizedDescription)
+            }
+        }
+        return complete
+    }
+
+    /// 把旧库里的连接抄进新库。旧库可能属于别的程序，所以绝不写它，也不让 SwiftData 打开它。
+    /// 读的是副本：SQLite 打开 WAL 库时要在旁边建文件，直接只读打开会失败。
     @discardableResult
     static func importLegacy(from url: URL, into context: ModelContext, passwords: any PasswordStoring) throws -> Int {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "SSHDock-import-\(UUID().uuidString)", directoryHint: .isDirectory)
+        // 旧库里有明文密码，只让自己能读，用完就删
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: folder) }
+        let copy = folder.appending(path: "legacy.store")
+        try files.copyItem(at: url, to: copy)
+        if files.fileExists(atPath: url.path + "-wal") {     // 还没并入主文件的最新改动
+            try files.copyItem(atPath: url.path + "-wal", toPath: copy.path + "-wal")
+        }
+
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
             throw LegacyImportError(message: String(cString: sqlite3_errmsg(db)))
         }
 

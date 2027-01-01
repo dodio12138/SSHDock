@@ -91,4 +91,33 @@ struct StorageTests {
         #expect(try ConnectionStore.importLegacy(from: url, into: container.mainContext, passwords: MemoryPasswordStore()) == 0)
         #expect(try Data(contentsOf: url) == before)
     }
+
+    /// WAL 库关闭后，旁边可能没有 -wal 和 -shm；没关的最新内容还在 -wal 里。两种都要读得到。
+    @Test func importsWALStoresAndSkipsBrokenOnes() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func sql(_ host: String) -> String {
+            """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE ZCONNECTIONITEM (ZHOST VARCHAR, ZID BLOB);
+            INSERT INTO ZCONNECTIONITEM VALUES ('\(host)', x'\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))');
+            """
+        }
+        let broken = folder.appending(path: "broken.store"), closed = folder.appending(path: "closed.store")
+        let live = folder.appending(path: "live.store")
+        try Data(repeating: 7, count: 8192).write(to: broken)
+        makeDatabase(closed, sql("closed") + "PRAGMA wal_checkpoint(TRUNCATE);")
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: closed.path + suffix) }
+        var db: OpaquePointer?
+        sqlite3_open(live.path, &db)
+        defer { sqlite3_close(db) }
+        #expect(sqlite3_exec(db, sql("live"), nil, nil, nil) == SQLITE_OK)
+
+        let container = try memoryContext(), passwords = MemoryPasswordStore()
+        #expect(!ConnectionStore.importLegacy(fromAll: [broken, closed, live], into: container.mainContext, passwords: passwords))
+        #expect(ConnectionStore.importLegacy(fromAll: [closed, live], into: container.mainContext, passwords: passwords))
+        let hosts = try container.mainContext.fetch(FetchDescriptor<ConnectionItem>()).map(\.host)
+        #expect(hosts.sorted() == ["closed", "live"])
+        #expect(!FileManager.default.fileExists(atPath: closed.path + "-wal"))
+    }
 }
