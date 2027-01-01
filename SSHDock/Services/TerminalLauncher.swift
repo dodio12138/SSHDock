@@ -20,12 +20,12 @@ nonisolated struct TerminalLaunchError: LocalizedError {
 
 struct TerminalLauncher {
 
-    static func launch(command: String, preferred: PreferredTerminal, customAppName: String) async throws {
+    static func launch(command: String, preferred: PreferredTerminal, customAppName: String, iTermTab: Bool) async throws {
         // 先清屏，窗口里只留 ssh 自己的输出
         let line = "clear; \(command)"
         switch preferred {
         case .terminal: try await runAppleScript(terminalScript(line))
-        case .iterm:    try await runAppleScript(iTermScript(line))
+        case .iterm:    try await runAppleScript(iTermScript(line, tab: iTermTab))
         case .custom:   try await openInCustomApp(customAppName, command: command)
         }
     }
@@ -41,11 +41,20 @@ struct TerminalLauncher {
         """
     }
 
-    static func iTermScript(_ command: String) -> String {
+    /// 先看 iTerm 有没有开着窗口，再激活它：激活会让没开的 iTerm 自己开一个。
+    static func iTermScript(_ command: String, tab: Bool) -> String {
         """
+        set useTab to false
+        if \(tab) and application "iTerm" is running then
+            tell application "iTerm" to set useTab to (count of windows) > 0
+        end if
         tell application "iTerm"
             activate
-            create window with default profile
+            if useTab then
+                tell current window to create tab with default profile
+            else
+                create window with default profile
+            end if
             tell current session of current window
                 write text \(appleScriptEscape(command))
             end tell

@@ -5,6 +5,7 @@
 
 import AppKit
 import SwiftData
+import UniformTypeIdentifiers
 
 @Observable
 final class AppModel {
@@ -46,19 +47,26 @@ final class AppModel {
     @ObservationIgnored var configURL = SSHConfig.defaultURL
     @ObservationIgnored var open: (String, PreferredTerminal) async throws -> Void = { command, terminal in
         try await TerminalLauncher.launch(
-            command: command, preferred: terminal, customAppName: AppSettings.shared.customTerminalApp)
+            command: command, preferred: terminal, customAppName: AppSettings.shared.customTerminalApp,
+            iTermTab: AppSettings.shared.opensITermTab)
     }
 
+    /// 列表空着、却有备份时，可以恢复的那一份
+    private(set) var restorable: (day: String, archive: ConnectionArchive)?
+
     private let container: ModelContainer
+    private let backups: BackupFolder?
     private var context: ModelContext { container.mainContext }
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
     /// 删掉但还能撤销的连接；提示消失后才删它们的密码
     @ObservationIgnored private var pendingSecrets: [UUID] = []
 
-    init(container: ModelContainer, passwords: any PasswordStoring = PasswordStore.shared) {
+    init(container: ModelContainer, passwords: any PasswordStoring = PasswordStore.shared, backups: BackupFolder? = nil) {
         self.container = container
         self.passwords = passwords
+        self.backups = backups
         reload()
+        backUp()
     }
 
     // MARK: - 列表
@@ -67,6 +75,7 @@ final class AppModel {
     func reload() {
         do {
             connections = try context.fetch(FetchDescriptor<ConnectionItem>()).sorted { Self.comesFirst($0, $1) }
+            restorable = connections.isEmpty ? backups?.latest : nil
         } catch {
             show(Notice(kind: .error, text: "读不出连接：\(error.localizedDescription)"))
         }
@@ -248,6 +257,28 @@ final class AppModel {
         return true
     }
 
+    /// 照着一条再建一条，连密码一起，然后打开面板改地址。
+    func duplicate(_ item: ConnectionItem) {
+        if drafts[item.id] != nil, !save(item) { return }
+        let copy = ConnectionItem(
+            name: "\(item.displayName) 副本", host: item.host, user: item.user, port: item.port, sshKeyPath: item.sshKeyPath,
+            sshOptions: item.sshOptions, tags: item.tags, resolvedAddress: item.resolvedAddress)
+        do {
+            if passwords.contains(item.id), let secret = try passwords.password(for: item.id) { try passwords.save(secret, for: copy.id) }
+            context.insert(copy)
+            try saveContext()
+        } catch {
+            context.rollback()
+            try? passwords.delete(copy.id)
+            show(Notice(kind: .error, text: "没有创建副本：\(error.localizedDescription)"))
+            return
+        }
+        reload()
+        if !visible.contains(copy) { clearFilters() }
+        selectedID = copy.id
+        panel = .edit
+    }
+
     private func writeSecret(_ draft: ConnectionDraft, old: ConnectionDraft, id: UUID) throws {
         if draft.auth != .standard, !draft.secret.isEmpty {
             try passwords.save(draft.secret, for: id)
@@ -381,6 +412,77 @@ final class AppModel {
         show(Notice(text: "已导入 \(items.count) 条"))
     }
 
+    // MARK: - 备份
+
+    private var archive: ConnectionArchive { ConnectionArchive(connections: connections.map { .init($0) }) }
+
+    /// 每次存盘后更新当天的备份。备份写不成不影响使用，但要让人知道。
+    private func backUp() {
+        guard let backups else { return }
+        do {
+            let items = try context.fetch(FetchDescriptor<ConnectionItem>())
+            try backups.save(ConnectionArchive(connections: items.map { .init($0) }))
+        } catch {
+            NSLog("SSHDock: 自动备份失败：%@", error.localizedDescription)
+            if notice == nil { show(Notice(kind: .error, text: "连接已保存，但自动备份没写成：\(error.localizedDescription)")) }
+        }
+    }
+
+    func exportBackup() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "SSHDock 连接.json"
+        panel.message = "不含密码。私钥只记下路径。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try archive.write(to: url)
+            show(Notice(text: "已导出 \(connections.count) 条"))
+        } catch {
+            show(Notice(kind: .error, text: "没有导出：\(error.localizedDescription)"))
+        }
+    }
+
+    func importBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "选一份备份。已经有的连接保持不变。"
+        if let backups, backups.latest != nil { panel.directoryURL = backups.url }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { restore(try ConnectionArchive(contentsOf: url)) } catch {
+            show(Notice(kind: .error, text: "没有导入：\(error.localizedDescription)"))
+        }
+    }
+
+    /// 只加缺的，不改已有的：同一条，或名称和地址都一样的，跳过。
+    func restore(_ archive: ConnectionArchive) {
+        var ids = Set(connections.map(\.id)), slots = Set(connections.map(\.slot))
+        var seen = Set(connections.map { "\($0.sshAddress.text)\n\($0.name)" })
+        var added: [ConnectionItem] = []
+        do {
+            for record in archive.connections {
+                let item = record.makeItem()
+                do { _ = try SSHCommandGenerator.generateSSHArguments(for: item) } catch {
+                    throw DraftError(message: "「\(item.displayName)」\(error.localizedDescription)")
+                }
+                guard !ids.contains(item.id), seen.insert("\(item.sshAddress.text)\n\(item.name)").inserted else { continue }
+                ids.insert(item.id)
+                if item.slot > 0, !slots.insert(item.slot).inserted { item.slot = 0 }
+                added.append(item)
+            }
+            added.forEach(context.insert)
+            try saveContext()
+        } catch {
+            context.rollback()
+            show(Notice(kind: .error, text: "没有导入：\(error.localizedDescription)"))
+            return
+        }
+        clearFilters()
+        reload()
+        let skipped = archive.connections.count - added.count
+        show(Notice(text: added.isEmpty ? "备份里的连接都已经在列表里"
+            : "已导入 \(added.count) 条" + (skipped > 0 ? "，跳过已有的 \(skipped) 条" : "")))
+    }
+
     // MARK: - 提示
 
     func show(_ new: Notice) {
@@ -401,5 +503,8 @@ final class AppModel {
         finishPendingDeletes()
     }
 
-    private func saveContext() throws { try context.save() }
+    private func saveContext() throws {
+        try context.save()
+        backUp()
+    }
 }

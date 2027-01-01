@@ -31,6 +31,8 @@ nonisolated enum AppEnvironment {
         return URL.applicationSupportDirectory.appending(path: "SSHDock", directoryHint: .isDirectory)
     }
 
+    static var backupDirectory: URL { dataDirectory.appending(path: "Backups", directoryHint: .isDirectory) }
+
     static var keychainService: String {
         isIsolated ? "\(bundleID).isolated" : "\(bundleID).connection"
     }

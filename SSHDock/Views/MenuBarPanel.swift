@@ -6,6 +6,8 @@ import SwiftUI
 /// 菜单栏面板：和主窗口同一套搜索和次序，每台机器都到得了。
 struct MenuBarPanel: View {
     let model: AppModel
+    /// 由全局快捷键弹出时，是装着它的窗口
+    var quick: QuickPanel?
     @Environment(\.palette) private var palette
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -39,7 +41,7 @@ struct MenuBarPanel: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(items, id: \.id) { item in
-                                MenuBarRow(item: item, isSelected: item.id == current?.id) { connect(item) }.id(item.id)
+                                MenuBarRow(item: item, isSelected: item.id == current?.id, showsAddress: quick != nil) { connect(item) }.id(item.id)
                             }
                         }
                         .padding(8)
@@ -56,24 +58,30 @@ struct MenuBarPanel: View {
                     .separator(.top)
             }
 
-            HStack(spacing: 4) {
-                Button("打开 SSHDock") { openMainWindow() }
-                Spacer()
-                Button("设置") { close(); openSettings(); NSApp.activate(ignoringOtherApps: true) }
-                Button("退出") { close(); NSApp.terminate(nil) }
-            }
-            .buttonStyle(QuietButtonStyle(padding: 8))
-            .padding(.horizontal, 8)
-            .frame(height: 44)
-            .separator(.top)
+            if quick == nil { footer }
         }
-        .frame(width: 360, height: 440)
+        .frame(width: quick == nil ? 360 : QuickPanel.size.width, height: quick == nil ? 440 : QuickPanel.size.height)
         .onChange(of: query) { selectedID = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in query = "" }
     }
 
+    private var footer: some View {
+        HStack(spacing: 4) {
+            Button("打开 SSHDock") { openMainWindow() }
+            Spacer()
+            Button("设置") { close(); openSettings(); NSApp.activate(ignoringOtherApps: true) }
+            Button("退出") { close(); NSApp.terminate(nil) }
+        }
+        .buttonStyle(QuietButtonStyle(padding: 8))
+        .padding(.horizontal, 8)
+        .frame(height: 44)
+        .separator(.top)
+    }
+
     private func connect(_ item: ConnectionItem) {
-        Task { if await model.launch(item), model.notice?.kind != .error { close() } }
+        Task {
+            if await model.launch(item), model.notice?.kind != .error { close() } else { quick?.present() }   // 出错要看得见
+        }
     }
 
     private func openMainWindow() {
@@ -84,6 +92,7 @@ struct MenuBarPanel: View {
 
     /// MenuBarExtra 没有公开的关闭方法。像用户那样再点一次图标，它的开合状态才不会错位。
     private func close() {
+        if let quick { return quick.orderOut(nil) }
         guard let panel = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.className.contains("MenuBarExtra") }) else { return }
         let selector = NSSelectorFromString("statusItem")
         if let bar = NSApp.windows.first(where: { $0.className == "NSStatusBarWindow" }), bar.responds(to: selector),
@@ -98,6 +107,7 @@ struct MenuBarPanel: View {
 private struct MenuBarRow: View {
     let item: ConnectionItem
     let isSelected: Bool
+    var showsAddress = false
     let action: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
@@ -107,8 +117,13 @@ private struct MenuBarRow: View {
             HStack(spacing: 12) {
                 Text(item.displayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if showsAddress {
+                    Text(item.address).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(Color(rgb: palette.secondary))
+                        .frame(width: 176, alignment: .leading)
+                }
                 Group {
-                    LastUsed(date: item.lastUsedAt)
+                    LastUsed(date: item.lastUsedAt).frame(width: showsAddress ? 68 : nil, alignment: .trailing)
                     Text(item.slot > 0 ? "⌘\(item.slot)" : "").font(.system(size: 12).monospacedDigit())
                         .frame(width: 28, alignment: .trailing)
                 }

@@ -39,7 +39,20 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// iTerm 已经开着窗口时，新连接放进标签页
+    @Published var opensITermTab: Bool {
+        didSet { AppEnvironment.defaults.set(opensITermTab, forKey: Keys.opensITermTab) }
+    }
+
+    /// 全局快捷键，没设就是 nil
+    @Published var hotKey: HotKey? {
+        didSet { AppEnvironment.defaults.set(hotKey.flatMap { try? JSONEncoder().encode($0) }, forKey: Keys.hotKey) }
+    }
+
     private init() {
+        opensITermTab = AppEnvironment.defaults.object(forKey: Keys.opensITermTab) as? Bool ?? true
+        hotKey = AppEnvironment.defaults.data(forKey: Keys.hotKey).flatMap { try? JSONDecoder().decode(HotKey.self, from: $0) }
+
         let raw = AppEnvironment.defaults.string(forKey: Keys.preferredTerminal) ?? ""
         preferredTerminal = PreferredTerminal(rawValue: raw) ?? .terminal
         customTerminalApp = AppEnvironment.defaults.string(forKey: Keys.customTerminalApp) ?? ""
@@ -52,5 +65,7 @@ final class AppSettings: ObservableObject {
         static let customTerminalApp = "customTerminalApp"
         static let themeName         = "themeName"
         static let appearance        = "appearance"
+        static let opensITermTab     = "opensITermTab"
+        static let hotKey            = "hotKey"
     }
 }

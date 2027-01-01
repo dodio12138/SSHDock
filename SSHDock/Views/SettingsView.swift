@@ -30,6 +30,14 @@ struct SettingsView: View {
                     TextField("应用名称", text: $settings.customTerminalApp, prompt: Text("Ghostty"))
                         .help("需要能打开 .command 文件")
                 }
+                if settings.preferredTerminal == .iterm {
+                    Toggle("开在新标签页", isOn: $settings.opensITermTab)
+                }
+            }
+
+            Section("随时叫出") {
+                LabeledContent("全局快捷键") { HotKeyRecorder() }
+                LoginItemToggle()
             }
         }
         .formStyle(.grouped)

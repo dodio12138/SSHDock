@@ -17,6 +17,9 @@ struct StoreErrorView: View {
             Button("在访达中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([ConnectionStore.storeURL])
             }
+            if FileManager.default.fileExists(atPath: AppEnvironment.backupDirectory.path) {
+                Button("打开备份文件夹") { NSWorkspace.shared.open(AppEnvironment.backupDirectory) }
+            }
             Button("退出") { NSApp.terminate(nil) }
         }
         .frame(minWidth: 560, minHeight: 360)

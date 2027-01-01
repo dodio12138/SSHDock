@@ -79,15 +79,14 @@ struct ConnectionRow: View {
                         .foregroundStyle(Color(rgb: palette.secondary))
                         .frame(width: 120, alignment: .leading)
                 }
-                // 选中时这里换成「连接」，宽度不变
                 HStack(spacing: 12) {
                     if showsTime { LastUsed(date: item.lastUsedAt).frame(width: 72, alignment: .trailing) }
+                    // 选中时这里变成「连接」按钮，快捷键留在原处，时间不受影响
                     Text(item.slot > 0 ? "⌘\(item.slot)" : "").font(.system(size: 12).monospacedDigit())
-                        .frame(width: 28, alignment: .trailing)
+                        .frame(width: 76, alignment: .trailing)
+                        .opacity(isSelected ? 0 : 1)
                 }
-                .frame(minWidth: 56, alignment: .trailing)
                 .foregroundStyle(Color(rgb: palette.secondary))
-                .opacity(isSelected ? 0 : 1)
             }
             .padding(.horizontal, 8)
             .frame(height: Metrics.row)
@@ -100,8 +99,14 @@ struct ConnectionRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay(alignment: .trailing) {
             if isSelected {
-                Button("连接") { connect() }
+                Button { connect() } label: {
+                    HStack(spacing: 6) {
+                        Text("连接")
+                        if item.slot > 0 { Text("⌘\(item.slot)").font(.system(size: 12).monospacedDigit()).opacity(0.8) }
+                    }
+                }
                     .buttonStyle(ActionButtonStyle(primary: true))
+                    .accessibilityLabel("连接")
                     .disabled(model.launching.contains(item.id))
                     .help("连接 ↩")
                     .padding(.trailing, 6)
@@ -111,6 +116,7 @@ struct ConnectionRow: View {
         .contextMenu {
             Button("连接", action: connect)
             Button("编辑") { model.select(item); model.panel = .edit }
+            Button("创建副本") { model.duplicate(item) }
             Button("复制命令") { model.copyCommand(item) }
             Divider()
             Button("删除", role: .destructive) { model.delete(item) }

@@ -18,9 +18,20 @@ enum Main {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
+    private var quickPanel: QuickPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSettings.shared.applyAppearance()
+        HotKeyCenter.shared.action = { [weak self] in self?.toggleQuickPanel() }
+        if !HotKeyCenter.shared.register(AppSettings.shared.hotKey), let label = AppSettings.shared.hotKey?.label {
+            model?.show(.init(kind: .error, text: "\(label) 被别的程序占用了，可以在设置里换一个"))
+        }
+        // 随系统登录启动时只待在菜单栏
+        if LoginItem.launchedAtLogin {
+            DispatchQueue.main.async {
+                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(SSHDockApp.mainWindowID) == true }?.close()
+            }
+        }
         // 拼音还没选字时，格子里看得见，绑定的值却还是旧的。去点别处或按快捷键之前先把它定下来，
         // 否则「保存」「连接」用的不是眼前看到的内容。
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
@@ -29,6 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.commitComposition()
             return event
         }
+    }
+
+    private func toggleQuickPanel() {
+        guard let model else { return }
+        if quickPanel == nil { quickPanel = QuickPanel(model: model) }
+        quickPanel?.toggle()
     }
 
     static func commitComposition() {
@@ -81,7 +98,9 @@ struct SSHDockApp: App {
     }()
 
     init() {
-        store = Result { AppModel(container: try ConnectionStore.open()) }
+        store = Result { AppModel(
+            container: try ConnectionStore.open(),
+            backups: AppEnvironment.usesMemoryOnly ? nil : BackupFolder(url: AppEnvironment.backupDirectory)) }
         appDelegate.model = try? store.get()
     }
 
@@ -122,12 +141,17 @@ struct ConnectionCommands: Commands {
             Button("新建连接") { show { $0.panel = .new } }.keyboardShortcut("n")
             Button("从 ~/.ssh/config 导入…") { show { $0.beginImport() } }.keyboardShortcut("i", modifiers: [.command, .shift])
         }
+        CommandGroup(replacing: .importExport) {
+            Button("从备份导入…") { show { $0.importBackup() } }
+            Button("导出备份…") { model?.exportBackup() }.disabled(model?.connections.isEmpty != false)
+        }
         CommandMenu("连接") {
             if let model {
                 let item = model.selection
                 Group {
                     Button("连接") { AppDelegate.commitComposition(); if let item { Task { await model.launch(item) } } }.keyboardShortcut(.return)
                     Button("编辑") { show { $0.toggleEditor() } }.keyboardShortcut("e")
+                    Button("创建副本") { if let item { show { $0.duplicate(item) } } }.keyboardShortcut("d")
                     Button("复制命令") { if let item { model.copyCommand(item) } }.keyboardShortcut("c", modifiers: [.command, .shift])
                     Button("删除") { if let item { model.delete(item) } }.keyboardShortcut(.delete, modifiers: [.command, .shift])
                 }

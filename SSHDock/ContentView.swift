@@ -125,7 +125,13 @@ struct ContentView: View {
                     .onSubmit(addFirst)
                 Button("添加", action: addFirst).buttonStyle(ActionButtonStyle(primary: true))
             }
-            Button("从 ~/.ssh/config 导入") { model.beginImport() }.buttonStyle(ActionButtonStyle())
+            HStack(spacing: 8) {
+                Button("从 ~/.ssh/config 导入") { model.beginImport() }.buttonStyle(ActionButtonStyle())
+                if let backup = model.restorable {
+                    Button("恢复 \(backup.day) 的备份（\(backup.archive.connections.count) 条）") { model.restore(backup.archive) }
+                        .buttonStyle(ActionButtonStyle())
+                }
+            }
         }
         .frame(width: 400)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

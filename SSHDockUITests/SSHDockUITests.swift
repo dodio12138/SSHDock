@@ -70,6 +70,34 @@ final class SSHDockUITests: XCTestCase {
         XCTAssertFalse(app.buttons["打开 SSHDock"].exists)   // 面板随之关上
     }
 
+    /// 录一个全局快捷键，按下就弹出搜索，esc 关掉。
+    @MainActor
+    func testGlobalShortcut() throws {
+        let app = launchIsolated()
+        add("host.test", to: app)
+        app.typeKey(",", modifierFlags: .command)
+        let recorder = app.buttons["全局快捷键"].firstMatch
+        XCTAssertTrue(recorder.waitForExistence(timeout: 5))
+        recorder.click()
+        app.typeKey("k", modifierFlags: [.control, .option, .command])
+        let remove = app.buttons["去掉快捷键"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 3))
+        XCTAssertEqual(recorder.value as? String, "⌃⌥⌘K")
+        defer { if remove.exists { remove.click() } }
+
+        let row = app.buttons["连接 host.test，host.test"].firstMatch
+        XCTAssertFalse(row.exists)
+        app.typeKey("k", modifierFlags: [.control, .option, .command])
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "quick"; shot.lifetime = .keepAlways; add(shot)
+        app.typeText("zzz")                             // 焦点在搜索框
+        XCTAssertTrue(app.staticTexts["没有匹配的连接"].waitForExistence(timeout: 3))
+        app.typeKey(.escape, modifierFlags: [])         // 先清空，再关掉
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(row.waitForNonExistence(timeout: 3))
+    }
+
     /// 开着拼音输入法，能打出中文，也不丢字母。没开时打出来的就是字母。
     @MainActor
     func testComposing() throws {
