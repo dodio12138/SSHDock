@@ -12,6 +12,7 @@ struct MenuBarPanel: View {
     @Environment(\.openSettings) private var openSettings
     @State private var query = ""
     @State private var selectedID: UUID?
+    @State private var highlight = RowHighlight()
 
     var body: some View {
         let items = model.matches(query)
@@ -42,13 +43,16 @@ struct MenuBarPanel: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(items, id: \.id) { item in
-                                MenuBarRow(item: item, isSelected: item.id == current?.id, failure: model.failures[item.id], showsAddress: quick != nil) { connect(item) }.id(item.id)
+                                MenuBarRow(model: model, item: item, highlight: highlight, showsAddress: quick != nil) { connect(item) }
                             }
                         }
                         .padding(8)
                         .background(ThinScroller())
                     }
-                    .onChange(of: current?.id) { _, id in if let id { proxy.scrollTo(id) } }
+                    .onChange(of: current?.id, initial: true) { _, id in
+                        highlight.id = id
+                        if let id { proxy.scrollTo(id) }
+                    }
                 }
             }
 
@@ -129,20 +133,21 @@ struct MenuBarPanel: View {
 }
 
 private struct MenuBarRow: View {
+    let model: AppModel
     let item: ConnectionItem
-    let isSelected: Bool
-    var failure: ConnectionFailure?
+    let highlight: RowHighlight
     var showsAddress = false
     let action: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
+    private var isSelected: Bool { highlight.id == item.id }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 HStack(spacing: 6) {
                     Text(item.displayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                    if let failure { FailureMark(failure: failure) }
+                    if let failure = model.failures[item.id] { FailureMark(failure: failure) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if showsAddress {

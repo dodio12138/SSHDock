@@ -164,6 +164,123 @@ struct MainWindowTests {
         }
     }
 
+    /// 换选中、固定、新增之后，画面上始终只有一行是选中的。
+    @Test func onlyOneRowLooksSelected() async throws {
+        let model = try makeModel([])
+        let window = try await show(ContentView(model: model).themed(), size: size)
+        defer { window.close() }
+        func selectedRows() throws -> Int {
+            let view = try #require(window.contentView?.superview)
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsHigh) / view.bounds.height, x = Int(200 * scale)
+            let wanted = Theme.all[0].palette(.dark).selected
+            var runs = 0, inside = false
+            for y in Int(Metrics.header * scale)..<(bitmap.pixelsHigh - Int(50 * scale)) {
+                var pixel = [Int](repeating: 0, count: 5)
+                bitmap.getPixel(&pixel, atX: x, y: y)       // 原值，不经过色彩转换
+                let got = (pixel[0], pixel[1], pixel[2])
+                let want = (Int((wanted >> 16) & 255), Int((wanted >> 8) & 255), Int(wanted & 255))
+                let hit = abs(got.0 - want.0) < 4 && abs(got.1 - want.1) < 4 && abs(got.2 - want.2) < 4
+                if hit, !inside { runs += 1 }
+                inside = hit
+            }
+            return runs
+        }
+        for host in ["web.test", "two.test", "three.test"] {
+            model.newDraft.address = host
+            #expect(model.addNew())
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(try selectedRows() == 1, "加了 \(host)")
+            model.togglePin(try #require(model.selection))
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(try selectedRows() == 1, "固定了 \(host)")
+        }
+        model.moveSelection(-1)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try selectedRows() == 1)
+        try snapshot(window, "one-selected")
+    }
+
+    /// 用真的鼠标事件拖动：固定的能换次序，没固定的拖不动，轻点仍然是选中。
+    @Test func draggingReordersPinned() async throws {
+        let model = try makeModel([])
+        let window = try await show(ContentView(model: model).themed(), size: size)
+        defer { window.close() }
+        for host in ["a.test", "b.test", "c.test"] {     // 在界面开着时加、刚固定完就拖，和真实使用一样
+            model.newDraft.address = host
+            #expect(model.addNew())
+            try await Task.sleep(for: .milliseconds(150))
+            model.togglePin(try #require(model.selection))
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        func order() -> [String] { model.connections.map { "\($0.host.prefix { $0 != "." })\($0.slot)" } }
+        #expect(order() == ["a1", "b2", "c3"])
+
+        func send(_ type: NSEvent.EventType, _ top: CGFloat) throws {
+            let point = NSPoint(x: 120, y: window.contentView!.frame.height - top)
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)))
+        }
+        func drag(from: CGFloat, to: CGFloat, name: String? = nil) async throws {
+            try send(.leftMouseDown, from)
+            for step in 1...8 {
+                try send(.leftMouseDragged, from + (to - from) * CGFloat(step) / 8)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if let name {
+                try await Task.sleep(for: .milliseconds(250))
+                try snapshot(window, name)
+            }
+            try send(.leftMouseUp, to)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let first = Metrics.header + 16 + 15 + 4 + Metrics.row / 2      // 第一行的中线
+        try await drag(from: first + 80, to: first + 8, name: "dragging")
+        #expect(order() == ["c1", "a2", "b3"])
+        try await drag(from: first, to: first + 500)                    // 拖过头，停在固定的最后一个
+        #expect(order() == ["a1", "b2", "c3"])
+        try snapshot(window, "dragged")
+
+        model.newDraft.address = "free.test"
+        #expect(model.addNew())
+        try await Task.sleep(for: .milliseconds(150))
+
+        let free = first + 120 + 16 + 15 + 4
+        try await drag(from: free, to: first)
+        #expect(order() == ["a1", "b2", "c3", "free0"])
+        try send(.leftMouseDown, first + 40)
+        try send(.leftMouseUp, first + 40)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.selection?.host == "b.test")
+    }
+
+    /// 三百台机器时，换选中和搜索仍然跟手。
+    @Test func longListStaysResponsive() async throws {
+        let model = try makeModel((1...300).map { ConnectionItem(name: "node-\($0)", host: "10.0.\($0 / 250).\($0 % 250 + 1)", tags: ["cluster"]) })
+        let window = try await show(ContentView(model: model).themed(), size: size)
+        defer { window.close() }
+        func time(_ change: () -> Void) -> Duration {
+            ContinuousClock().measure {
+                change()
+                RunLoop.main.run(mode: .default, before: Date())
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+            }
+        }
+        // 取中位数：别的测试同时在跑，偶尔一次会被拖慢
+        func median(_ times: [Duration]) -> Duration { times.sorted()[times.count / 2] }
+        let move = median((0..<11).map { _ in time { model.moveSelection(1) } })
+        var searches: [Duration] = [], clears: [Duration] = []
+        for _ in 0..<5 {
+            searches.append(time { model.query = "node-2" })
+            clears.append(time { model.query = "" })
+        }
+        let search = median(searches), clear = median(clears)
+        print("LONGLIST move \(move) search \(search) clear \(clear)")
+        #expect(move < .milliseconds(150) && search < .milliseconds(600) && clear < .milliseconds(600))
+    }
+
     @Test func menuBarAndSettingsRender() async throws {
         let menu = try await show(MenuBarPanel(model: try makeModel(sample())).themed(), size: NSSize(width: 360, height: 440))
         try snapshot(menu, "menubar")

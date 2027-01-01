@@ -94,7 +94,7 @@ final class SSHDockUITests: XCTestCase {
     @MainActor
     func testReorderPinned() throws {
         let app = launchIsolated()
-        for host in ["one.test", "two.test", "three.test"] {
+        for host in ["web.test", "two.test", "three.test"] {
             add(host, to: app)
             app.typeKey("p", modifierFlags: [.command, .shift])
         }
@@ -102,12 +102,12 @@ final class SSHDockUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label MATCHES %@", "[a-z]+\\.test，[a-z]+\\.test")).allElementsBoundByIndex
                 .sorted { $0.frame.minY < $1.frame.minY }.map { String($0.label.prefix { $0 != "." }) }
         }
-        XCTAssertEqual(rows(), ["one", "two", "three"])
+        XCTAssertEqual(rows(), ["web", "two", "three"])
         let from = app.buttons["three.test，three.test"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -80)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertEqual(rows(), ["three", "one", "two"])
+        XCTAssertEqual(rows(), ["three", "web", "two"])
         app.typeKey(.downArrow, modifierFlags: [.command, .option])
-        XCTAssertEqual(rows(), ["one", "three", "two"])
+        XCTAssertEqual(rows(), ["web", "three", "two"])
     }
 
     /// 主窗口关着，从快速搜索新建也能把它打开。

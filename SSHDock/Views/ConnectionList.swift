@@ -3,9 +3,14 @@
 
 import SwiftUI
 
+/// 现在选中谁。每一行自己来读：LazyVStack 插入新行时会漏掉旧行的更新，靠它转告，几行会同时显示成选中。
+@Observable
+final class RowHighlight { var id: UUID? }
+
 struct ConnectionList: View {
     @Bindable var model: AppModel
     @State private var width: CGFloat = 940
+    @State private var highlight = RowHighlight()
     /// 正在拖的那一条，和它离开原位多远
     @State private var drag: (id: UUID, y: CGFloat)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,14 +24,15 @@ struct ConnectionList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if !pinned.isEmpty { section("固定", pinned, current) }
-                    if !others.isEmpty { section(pinned.isEmpty ? nil : "其他", others, current) }
+                    if !pinned.isEmpty { section("固定", pinned) }
+                    if !others.isEmpty { section(pinned.isEmpty ? nil : "其他", others) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
                 .background(ThinScroller())
             }
-            .onChange(of: current?.id) { _, id in
+            .onChange(of: current?.id, initial: true) { _, id in
+                highlight.id = id
                 if let id { proxy.scrollTo(id) }
             }
         }
@@ -34,7 +40,7 @@ struct ConnectionList: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String?, _ items: [ConnectionItem], _ current: ConnectionItem?) -> some View {
+    private func section(_ title: String?, _ items: [ConnectionItem]) -> some View {
         if let title {
             FieldLabel(title)
                 .padding(.init(top: 16, leading: 8, bottom: 4, trailing: 0))
@@ -43,20 +49,20 @@ struct ConnectionList: View {
             Color.clear.frame(height: 8)
         }
         ForEach(items, id: \.id) { item in
-            ConnectionRow(model: model, item: item, isSelected: item.id == current?.id,
+            ConnectionRow(model: model, item: item, highlight: highlight,
                           showsTags: width >= 700, showsTime: width >= 480,
-                          reorder: item.slot > 0 && items.count > 1 ? reorder(item, in: items) : nil)
+                          reorder: reorder(item))
                 .offset(y: offset(item, in: items))
                 .animation(reduceMotion || item.id == drag?.id ? nil : .easeOut(duration: 0.15), value: target(in: items))
                 .zIndex(item.id == drag?.id ? 1 : 0)
-                .id(item.id)
         }
     }
 
     // MARK: 拖动固定的连接
 
-    private func reorder(_ item: ConnectionItem, in items: [ConnectionItem]) -> ConnectionRow.Reorder {
+    private func reorder(_ item: ConnectionItem) -> ConnectionRow.Reorder {
         .init(moved: { drag = (item.id, $0) }, ended: {
+            let items = model.visible.filter { $0.slot > 0 }    // 松手时再看，行可能是早先画的
             let index = target(in: items)
             var still = Transaction()
             still.disablesAnimations = true     // 已经在新位置上了，换次序时不再动
@@ -86,11 +92,12 @@ struct ConnectionList: View {
 struct ConnectionRow: View {
     let model: AppModel
     let item: ConnectionItem
-    let isSelected: Bool
+    let highlight: RowHighlight
     let showsTags: Bool
     let showsTime: Bool
     struct Reorder { let moved: (CGFloat) -> Void; let ended: () -> Void }
-    var reorder: Reorder?
+    let reorder: Reorder
+    private var isSelected: Bool { highlight.id == item.id }
 
     @Environment(\.palette) private var palette
     @State private var hovering = false
@@ -136,9 +143,9 @@ struct ConnectionRow: View {
         .buttonStyle(.plain)
         .highPriorityGesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { reorder?.moved($0.translation.height) }
-                .onEnded { _ in reorder?.ended() },
-            including: reorder == nil ? .subviews : .all)
+                .onChanged { reorder.moved($0.translation.height) }
+                .onEnded { _ in reorder.ended() },
+            including: item.slot > 0 ? .all : .subviews)
         .accessibilityLabel("\(item.displayName)，\(item.address)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay(alignment: .trailing) {
