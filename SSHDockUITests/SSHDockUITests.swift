@@ -70,6 +70,26 @@ final class SSHDockUITests: XCTestCase {
         XCTAssertFalse(app.buttons["打开 SSHDock"].exists)   // 面板随之关上
     }
 
+    /// ⇧⌘P 固定，⌘F 从编辑面板回到搜索。
+    @MainActor
+    func testPinAndFind() throws {
+        let app = launchIsolated()
+        add("host.test", to: app)
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.staticTexts["固定"].waitForExistence(timeout: 3))
+        app.typeKey("e", modifierFlags: .command)
+        let tags = app.textFields["标签"].firstMatch
+        XCTAssertTrue(tags.waitForExistence(timeout: 3))
+        tags.click()
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("zzz")
+        XCTAssertTrue(app.buttons["用它新建"].waitForExistence(timeout: 3))
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.staticTexts["固定"].waitForNonExistence(timeout: 3))
+    }
+
     /// 录一个全局快捷键，按下就弹出搜索，esc 关掉。
     @MainActor
     func testGlobalShortcut() throws {
