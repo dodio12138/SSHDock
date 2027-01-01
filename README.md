@@ -1,3 +1,5 @@
+<img src="SSHDock/Assets.xcassets/AppIcon.appiconset/icon-128@2x.png" width="96" alt="">
+
 # SSHDock
 
 macOS 上的 SSH 连接列表：打字，回车，连上。
@@ -71,6 +73,18 @@ open SSHDock.xcodeproj
 ### 权限说明
 
 首次连接时 macOS 会请求「自动化」权限以控制 Terminal / iTerm 执行 SSH 命令，请点击允许。可在 **系统设置 → 隐私与安全性 → 自动化** 中管理。
+
+## 安装和打包
+
+打开 DMG，把 SSHDock 拖进「应用程序」。安装包没有经过苹果公证，第一次打开会被拦下：到 **系统设置 → 隐私与安全性** 里点「仍要打开」。
+
+自己打包：
+
+```bash
+scripts/package.sh
+```
+
+DMG 会放进 `release/`。改图标就改 `scripts/make-icon.swift`，再运行文件开头写的命令。各版本的变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 安全说明
 

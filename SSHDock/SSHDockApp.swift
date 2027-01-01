@@ -64,6 +64,22 @@ struct SSHDockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let store: Result<AppModel, Error>
 
+    /// 和应用图标同一个图形：三台机器里选中一台。颜色由系统按菜单栏深浅决定。
+    private static let menuBarImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.set()
+            for y in [2.5, 12.5] {
+                let bar = NSBezierPath(roundedRect: NSRect(x: 2.5, y: y, width: 13, height: 3), xRadius: 1, yRadius: 1)
+                bar.lineWidth = 1
+                bar.stroke()
+            }
+            NSBezierPath(roundedRect: NSRect(x: 2, y: 7, width: 14, height: 4), xRadius: 1.25, yRadius: 1.25).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
     init() {
         store = Result { AppModel(container: try ConnectionStore.open()) }
         appDelegate.model = try? store.get()
@@ -82,11 +98,13 @@ struct SSHDockApp: App {
         .defaultLaunchBehavior(.presented)   // 上次关着窗口退出，这次也要打开
         .commands { ConnectionCommands(model: try? store.get()) }
 
-        MenuBarExtra("SSHDock", systemImage: "terminal") {
+        MenuBarExtra {
             switch store {
             case .success(let model): MenuBarPanel(model: model).themed()
             case .failure(let error): StoreErrorView(error: error)
             }
+        } label: {
+            Image(nsImage: Self.menuBarImage).accessibilityLabel("SSHDock")
         }
         .menuBarExtraStyle(.window)
 
